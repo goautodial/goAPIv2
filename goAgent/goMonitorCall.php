@@ -56,8 +56,15 @@ if (isset($_GET['goFormat'])) { $format = $astDB->escape($_GET['goFormat']); }
 if (isset($_GET['goFromAPI'])) { $FROMapi = $astDB->escape($_GET['goFromAPI']); }
     else if (isset($_POST['goFromAPI'])) { $FROMapi = $astDB->escape($_POST['goFromAPI']); }
 
-$user = $agent->user;
-$server_ip = ((string) $server_ip !== '') ? $server_ip : $phone_settings->server_ip;
+$user = $agent->user ?? '';
+$server_ip = !empty($server_ip) ? $server_ip : ($phone_settings->server_ip ?? '');
+$ACTION = $ACTION ?? '';
+$session_name = $session_name ?? '';
+$channel = $channel ?? '';
+$filename = $filename ?? '';
+$exten = $exten ?? '';
+$ext_context = $ext_context ?? '';
+$queryCID = $queryCID ?? '';
 
 $VDCL_ingroup_recording_override = '';
 $VDCL_ingroup_rec_filename = '';
@@ -70,7 +77,67 @@ $VDterm_reason = '';
 $ext_priority ??= 1;
 $FROMvdc ??= 'YES';
 
-if ($is_logged_in) {
+// Authorize all targets before queuing manager commands or changing recording state.
+$authorized = false;
+$deny_reason = 'invalid request';
+$recording = null;
+$actions = ['Monitor', 'StopMonitor', 'MonitorConf', 'StopMonitorConf'];
+if ($is_logged_in && $user !== '' && $user === $goUser && in_array($ACTION, $actions, true)
+    && is_string($session_name) && $session_name !== ''
+    && is_string($server_ip) && preg_match('/\A[0-9a-fA-F:.]+\z/D', $server_ip)
+    && is_string($filename) && preg_match('/\A[A-Za-z0-9_-]{8,200}\z/D', $filename)
+    && is_string($channel) && preg_match('/\A[A-Za-z0-9_@.\/-]+(?:[;,][12])?\z/D', $channel)
+    && is_string($exten) && preg_match('/\A[A-Za-z0-9_*#.-]*\z/D', $exten)
+    && is_string($ext_context) && preg_match('/\A[A-Za-z0-9_.-]*\z/D', $ext_context)
+    && is_string($queryCID) && preg_match('/\A[A-Za-z0-9_.-]*\z/D', $queryCID)
+    && (string) $ext_priority === '1') {
+    $astDB->where('user', $user);
+    $astDB->where('session_name', $session_name);
+    $sessions = $astDB->get('vicidial_session_data', 2, 'server_ip,conf_exten');
+    if (is_array($sessions) && count($sessions) === 1 && !empty($sessions[0]['server_ip']) && !empty($sessions[0]['conf_exten'])) {
+        $astDB->where('user', $user);
+        $astDB->where('server_ip', $sessions[0]['server_ip']);
+        $agents = $astDB->get('vicidial_live_agents', 2, 'server_ip,conf_exten,channel,call_server_ip');
+        if (is_array($agents) && count($agents) === 1
+            && (string) $agents[0]['conf_exten'] === (string) $sessions[0]['conf_exten']) {
+            $live = $agents[0];
+            $conf = (string) $sessions[0]['conf_exten'];
+            if ($ACTION === 'MonitorConf' || $ACTION === 'StopMonitorConf') {
+                $authorized = $server_ip === $sessions[0]['server_ip']
+                    && $server_ip === ($phone_settings->server_ip ?? '')
+                    && $ext_context !== '' && $ext_context === ($phone_settings->ext_context ?? '')
+                    && $channel === 'Local/5' . $conf . '@' . $ext_context
+                    && ($ACTION === 'MonitorConf'
+                        ? $exten !== '' && $exten === ($phone_settings->recording_exten ?? '')
+                        : $exten === $conf);
+            } else {
+                $call_server = !empty($live['call_server_ip']) ? $live['call_server_ip'] : $live['server_ip'];
+                $authorized = $channel !== '' && $channel === $live['channel'] && $server_ip === $call_server;
+            }
+            $deny_reason = 'target mismatch';
+        } else {
+            $deny_reason = 'live agent mismatch';
+        }
+    } else {
+        $deny_reason = 'session mismatch';
+    }
+    if ($authorized && ($ACTION === 'StopMonitor' || $ACTION === 'StopMonitorConf')) {
+        $astDB->where('user', $user);
+        $astDB->where('server_ip', $server_ip);
+        $astDB->where('channel', $channel);
+        $astDB->where('filename', $filename);
+        $recordings = $astDB->get('recording_log', 2, 'recording_id,start_epoch');
+        if (!is_array($recordings) || count($recordings) !== 1) {
+            $authorized = false;
+            $deny_reason = 'recording missing or ambiguous';
+        } else {
+            $recording = $recordings[0];
+        }
+    }
+}
+error_log('goMonitorCall authorization ' . ($authorized ? 'allowed' : 'denied') . ' user_hash=' . hash('sha256', (string) $user) . ' action=' . (in_array($ACTION, $actions, true) ? $ACTION : 'invalid') . ($authorized ? '' : ' reason=' . $deny_reason));
+
+if ($authorized) {
     if ( ($ACTION=="Monitor") || ($ACTION=="StopMonitor") ) {
 		if ($ACTION=="StopMonitor")
 			{$SQLfile = "";}
@@ -144,12 +211,8 @@ if ($is_logged_in) {
 					//$rslt = $astDB->get('recording_log', null, 'recording_id');
 					$recording_id = $astDB->getInsertId();
 				} else {
-					//$stmt="SELECT recording_id,start_epoch FROM recording_log where filename='$filename'";
-					$astDB->where('filename', $filename);
-					$rslt = $astDB->get('recording_log', null, 'recording_id,start_epoch');
-					$rec_count = $astDB->getRowCount();
-					if ($rec_count>0) {
-						$row = $rslt[0];
+					if ($recording !== null) {
+						$row = $recording;
 						$recording_id = $row['recording_id'];
 						$start_time = $row['start_epoch'];
 						$length_in_sec = ($StarTtimE - $start_time);
@@ -163,7 +226,7 @@ if ($is_logged_in) {
 							'length_in_sec' => $length_in_sec,
 							'length_in_min' => $length_in_min
 						];
-						$astDB->where('filename', $filename);
+						$astDB->where('recording_id', $recording_id);
 						$rslt = $astDB->update('recording_log', $updateData);
 					}
 				}
@@ -234,6 +297,8 @@ if ($is_logged_in) {
 					##### update vla record with recording_id
 					//$stmt = "UPDATE vicidial_live_agents SET external_recording='$recording_id' where user='$user';";
 					$astDB->where('user', $user);
+					$astDB->where('server_ip', $sessions[0]['server_ip']);
+					$astDB->where('conf_exten', $conf);
 					$rslt = $astDB->update('vicidial_live_agents', ['external_recording' => $recording_id]);
 
 					##### get call type from vicidial_live_agents table
@@ -284,6 +349,7 @@ if ($is_logged_in) {
 					### find the value to put in the vicidial_id field if this was an inbound call
 					//$stmt="SELECT closecallid from vicidial_closer_log where lead_id='$lead_id' and call_date > \"$four_hours_ago\" order by call_date desc limit 1;";
 					$astDB->where('lead_id', $lead_id);
+					$astDB->where('user', $user);
 					$astDB->where('call_date', $four_hours_ago, '>');
 					$astDB->orderBy('call_date', 'desc');
 					$rslt = $astDB->getOne('vicidial_closer_log', 'closecallid');
@@ -302,15 +368,14 @@ if ($is_logged_in) {
 					##### update vla recording record to blank
 					//$stmt = "UPDATE vicidial_live_agents SET external_recording='' where user='$user';";
 					$astDB->where('user', $user);
+					$astDB->where('server_ip', $sessions[0]['server_ip']);
+					$astDB->where('conf_exten', $conf);
+					$astDB->where('external_recording', $recording['recording_id']);
 					$rslt = $astDB->update('vicidial_live_agents', ['external_recording' => '']);
 				}
 
-				//$stmt="SELECT recording_id,start_epoch FROM recording_log where filename='$filename'";
-				$astDB->where('filename', $filename);
-				$rslt = $astDB->get('recording_log', null, 'recording_id,start_epoch');
-				$rec_count = $astDB->getRowCount();
-				if ($rec_count > 0) {
-					$row = $rslt[0];
+				if ($recording !== null) {
+					$row = $recording;
 					$recording_id = $row['recording_id'];
 					$start_time = $row['start_epoch'];
 					$length_in_sec = ($StarTtimE - $start_time);
@@ -325,13 +390,15 @@ if ($is_logged_in) {
 						'length_in_min' => $length_in_min,
 						'vicidial_id' => $uniqueidSQL
 					];
-					$astDB->where('filename', $filename);
+					$astDB->where('recording_id', $recording_id);
 					$rslt = $astDB->update('recording_log', $updateData);
 				}
 
 				# find and hang up all recordings going on in this conference # and extension = '$exten'
-				$stmt="SELECT channel FROM live_sip_channels where server_ip = '$server_ip' and channel LIKE \"$channel%\" and (channel LIKE \"%,1\" or channel LIKE \"%;1\");";
-				$rslt = $astDB->rawQuery($stmt);
+				$rslt = $astDB->rawQuery(
+					"SELECT channel FROM live_sip_channels WHERE server_ip = ? AND LEFT(channel, ?) = ? AND (RIGHT(channel, 2) = ',1' OR RIGHT(channel, 2) = ';1')",
+					[$server_ip, strlen($channel) + 1, $channel . '-']
+				);
 			#	$rec_count = intval(mysql_num_rows($rslt) / 2);
 				$rec_count = $astDB->getRowCount();
 				$h = 0;
@@ -342,6 +409,10 @@ if ($is_logged_in) {
 				}
 				$i = 0;
 				while ($h > $i) {
+					if (!preg_match('/\A[A-Za-z0-9_@.\/-]+[;,]1\z/D', $HUchannel[$i])) {
+						$i++;
+						continue;
+					}
 					//$stmt="INSERT INTO vicidial_manager values('','','$NOW_TIME','NEW','N','$server_ip','','Hangup','RH12345$StarTtimE$i','Channel: $HUchannel[$i]','','','','','','','','','');";
 					$insertData = [
 						'man_id' => '',
@@ -373,6 +444,6 @@ if ($is_logged_in) {
 		}
 	}
 } else {
-    $APIResult = [ "result" => "error", "message" => "User ID '{$user}' is NOT logged in." ];
+    $APIResult = [ "result" => "error", "message" => "Monitor request not authorized." ];
 }
 ?>
