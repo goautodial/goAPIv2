@@ -39,9 +39,29 @@
 	$draw   = (isset($_REQUEST['draw']) ? $astDB->escape($_REQUEST['draw']) : 0);
 	$start  = (isset($_REQUEST['start']) ? $astDB->escape($_REQUEST['start']) : 0);
 	$length = (isset($_REQUEST['length']) ? $astDB->escape($_REQUEST['length']) : 10);
-	$order  = (isset($_REQUEST['order']) ? $astDB->escape($_REQUEST['order']) : "campaign_id");
-	$dir    = (isset($_REQUEST['dir']) ? $astDB->escape($_REQUEST['dir']) : "desc");
-	$search = (isset($_REQUEST['search']) ? $astDB->escape($_REQUEST['search']) : "");
+	$sortColumns = [
+		'campaign_id' => 'vcid.campaign_id',
+		'campaign_name' => 'vc.campaign_name',
+		'areacode' => 'vcid.areacode',
+		'outbound_cid' => 'vcid.outbound_cid',
+		'active' => 'vcid.active',
+		'cid_description' => 'vcid.cid_description',
+		'call_count_today' => 'vcid.call_count_today',
+		'vcid.campaign_id' => 'vcid.campaign_id',
+		'vc.campaign_name' => 'vc.campaign_name',
+		'vcid.areacode' => 'vcid.areacode',
+		'vcid.outbound_cid' => 'vcid.outbound_cid',
+		'vcid.active' => 'vcid.active',
+		'vcid.cid_description' => 'vcid.cid_description',
+		'vcid.call_count_today' => 'vcid.call_count_today'
+	];
+	$requestedOrder = $_REQUEST['order'] ?? '';
+	$order = is_string($requestedOrder) && isset($sortColumns[$requestedOrder])
+		? $sortColumns[$requestedOrder] : 'vcid.campaign_id';
+	$requestedDir = $_REQUEST['dir'] ?? '';
+	$requestedDir = is_string($requestedDir) ? strtoupper(trim($requestedDir)) : '';
+	$dir = in_array($requestedDir, ['ASC', 'DESC'], true) ? $requestedDir : 'DESC';
+	$search = isset($_REQUEST['search']) && is_string($_REQUEST['search']) ? $_REQUEST['search'] : "";
 	$can_update = (isset($_REQUEST['can_update']) ? $astDB->escape($_REQUEST['can_update']) : "N");
 
 	// Error Checking
@@ -76,18 +96,16 @@
 			$allowed_camps = $astDB->getOne('vicidial_user_groups', 'allowed_campaigns');
 
 			if ($tenant) {
-				$astDB->where("user_group", $log_group);
-				$astDB->orWhere("user_group", "---ALL---");
+				$astDB->where('(user_group = ? OR user_group = ?)', [$log_group, '---ALL---']);
 			} else {
 				if (strtoupper((string) $log_group) !== 'ADMIN') {
 					if ($userlevel > 8) {
-						$astDB->where("user_group", $log_group);
-						$astDB->orWhere("user_group", "---ALL---");
+						$astDB->where('(user_group = ? OR user_group = ?)', [$log_group, '---ALL---']);
 					} else {
 						$allowed_campaigns = $allowed_camps['allowed_campaigns'];
 						if (!preg_match("/ALL-CAMPAIGN/", $allowed_campaigns)) {
 							$allowed_campaigns = explode(" ", trim($allowed_campaigns));
-							$astDB->orWhere('vcid.campaign_id', $allowed_campaigns, 'in');
+							$astDB->where('vcid.campaign_id', $allowed_campaigns, 'in');
 						}
 					}
 				}
@@ -112,11 +130,11 @@
 
 			$astDB->orderBy($order, $dir);
 			$astDB->join('vicidial_campaigns vc', 'vcid.campaign_id=vc.campaign_id', 'LEFT');
-			if (isset($search) && (string) $search !== '') {
-				$astDB->where('vcid.campaign_id', $search)
-					  ->orWhere('vc.campaign_name', $search)
-					  ->orWhere('vcid.areacode', $search)
-					  ->orWhere('vcid.outbound_cid', $search);
+			if ($search !== '') {
+				$astDB->where(
+					'(vcid.campaign_id = ? OR vc.campaign_name = ? OR vcid.areacode = ? OR vcid.outbound_cid = ?)',
+					[$search, $search, $search, $search]
+				);
 			}
 			$result	= $astDB->get('vicidial_campaign_cid_areacodes vcid', [$start, $length], $cols, true);
 

@@ -37,27 +37,21 @@
 /** @var string $log_ip */
 
 
-    $session_user = $astDB->escape($_REQUEST['session_user'] ?? '');
-	$log_user 										= $session_user;
-	$log_group 										= go_get_groupid($session_user, $astDB);
-	$log_ip 										= $astDB->escape(($_REQUEST['log_ip'] ?? ''));
-
-	$user 											= $astDB->escape(($_REQUEST['goUserID'] ?? ''));
+	$requestedUser = $_REQUEST['goUserID'] ?? '';
+	$user = is_string($requestedUser) ? $astDB->escape($requestedUser) : '';
 	$isPBP 											= $astDB->escape(($_REQUEST['isPBP'] ?? ''));
 	$campaign	 									= $astDB->escape(($_REQUEST['goCampaign'] ?? ''));
 
 	$SIP_server = $SIP_server ?? 'kamailio';
 
-	if (empty($log_user) || is_null($log_user)) {
-		$APIResult 									= [
-			"result" 									=> "Error: Session User Not Defined."
-		];
-	} elseif (empty($user) || is_null($user)) {
+	if ($user === '') {
 		$err_msg 									= error_handle("40001");
         $APIResult 									= [
 			"code" 										=> "40001",
 			"result" 									=> $err_msg
 		];
+	} elseif (($auth ?? 0) !== 1 || empty($allowedAPIAccess) || !isset($goUser) || $user !== $goUser) {
+		$APIResult = ["result" => "error", "message" => "Access denied"];
     } else {
 		$is_logged_in 								= check_agent_login($astDB, $user);
 		$forever_stop 								= 0;
@@ -423,7 +417,6 @@
 					computer_ip,
 					server_ip,
 					login,
-					pass,
 					status,
 					active,
 					phone_type,
@@ -435,9 +428,9 @@
 					protocol,
 					local_gmt,
 					ASTmgrUSERNAME,
-					ASTmgrSECRET,
+
 					login_user,
-					login_pass,
+
 					login_campaign,
 					park_on_extension,
 					conf_on_extension,
@@ -474,12 +467,12 @@
 					DBX_server,
 					DBX_database,
 					DBX_user,
-					DBX_pass,
+
 					DBX_port,
 					DBY_server,
 					DBY_database,
 					DBY_user,
-					DBY_pass,
+
 					DBY_port,
 					outbound_cid,
 					enable_sipsak_messages,
@@ -488,7 +481,7 @@
 					conf_override,
 					phone_context,
 					phone_ring_timeout,
-					conf_secret,
+
 					is_webphone,
 					use_external_server_ip,
 					codecs_list,
@@ -512,7 +505,7 @@
 						'computer_ip' 					=> '',
 						'server_ip' 					=> '',
 						'login' 						=> '',
-						'pass' 							=> '',
+
 						'status' 						=> '',
 						'active' 						=> '',
 						'phone_type' 					=> '',
@@ -524,9 +517,9 @@
 						'protocol' 						=> '',
 						'local_gmt' 					=> '',
 						'ASTmgrUSERNAME' 				=> '',
-						'ASTmgrSECRET' 					=> '',
+
 						'login_user' 					=> '',
-						'login_pass' 					=> '',
+
 						'login_campaign' 				=> '',
 						'park_on_extension' 			=> '',
 						'conf_on_extension' 			=> '',
@@ -566,7 +559,7 @@
 						'template_id' 					=> '',
 						'conf_override' 				=> '',
 						'phone_context' 				=> '',
-						'conf_secret' 					=> '',
+
 						'is_webphone' 					=> '',
 						'use_external_server_ip' 		=> '',
 						'codecs_list' 					=> '',

@@ -127,6 +127,18 @@
 							->getOne("users");
 					}
 
+					// Redact both records before they are merged or returned separately.
+					foreach ([&$userinfo, &$usergo] as &$record) {
+						if (is_array($record)) {
+							foreach (array_keys($record) as $field) {
+								if (preg_match('/(^|_)(pass|password|passwd|pwd|hash|secret|token|credential|credentials|api_key|private_key|ha1|ha1b)($|_)/i', (string) $field)) {
+									unset($record[$field]);
+								}
+							}
+						}
+					}
+					unset($record);
+
 					$avatar								= $goDB
 						->where("user_id", $user_id)
 						->getOne("go_avatars", "data");
