@@ -1,4 +1,4 @@
- <?php
+<?php
  /**
  * @file        goListExportCountRows.php
  * @brief       API to Count export list Rows
@@ -19,7 +19,11 @@
  *  You should have received a copy of the GNU Affero General Public License
  *  along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */
- 
+
+	if (realpath($_SERVER['SCRIPT_FILENAME'] ?? '') === __FILE__) {
+		http_response_code(403);
+		exit('Direct access denied');
+	}
 	ini_set('memory_limit', '2048M');
 	include_once (__DIR__ . "/goAPI.php");
 
@@ -36,39 +40,17 @@
 /** @var string|false $log_group */
 /** @var string $log_ip */
 
-	
-	$list_id 											= $astDB->escape(($_REQUEST["list_id"] ?? ''));
-	
-	// Error Checking
-	if (empty($goUser) || is_null($goUser)) {
-		$apiresults 									= [
-			"result" 										=> "Error: goAPI User Not Defined."
-		];
-	} elseif (empty($goPass) || is_null($goPass)) {
-		$apiresults 									= [
-			"result" 										=> "Error: goAPI Password Not Defined."
-		];
-	} elseif (empty($log_user) || is_null($log_user)) {
-		$apiresults 									= [
-			"result" 										=> "Error: Session User Not Defined."
-		];
-	} elseif (empty($list_id) || is_null($list_id)) {
-		$err_msg 										= error_handle("10107");
-	        $apiresults 									= [
-			"code" 											=> "10107",
-			"result" 										=> $err_msg
-		];
-    } else {
-		
+
+	if (!(include __DIR__ . '/goListExportAuthorization.php')) {
+		return;
+	}
 		$result 									= $astDB->where('list_id', $list_id)
 													->getOne("vicidial_list", "count(lead_id) as row_count");
-		
+
 		$apiresults 								= [
-			"result" 								=> "success", 
+			"result" 								=> "success",
 			"row_count" 								=> $result['row_count']
 		];
-	}
-	
+
 
 ?>
-

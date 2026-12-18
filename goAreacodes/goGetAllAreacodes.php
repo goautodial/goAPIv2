@@ -39,6 +39,7 @@
 	$draw   = (isset($_REQUEST['draw']) ? $astDB->escape($_REQUEST['draw']) : 0);
 	$start  = (isset($_REQUEST['start']) ? $astDB->escape($_REQUEST['start']) : 0);
 	$length = (isset($_REQUEST['length']) ? $astDB->escape($_REQUEST['length']) : 10);
+	// Security issue #10097 reported by Muhammad Subhan: https://goautodial.org/issues/10097
 	$sortColumns = [
 		'campaign_id' => 'vcid.campaign_id',
 		'campaign_name' => 'vc.campaign_name',

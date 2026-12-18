@@ -112,7 +112,8 @@
         if (is_string($storedHash) && preg_match('/^\$2y\$/', $storedHash)) {
             $check_result = (password_verify($pass, $storedHash) || hash_equals($storedHash, $pass)) ? 1 : 0;
         }
-    } else {
+    } elseif (is_array($rslt) && (string) $storedPass !== '' && $pass !== '') {
+        // Security issue #10091 reported by Muhammad Subhan: https://goautodial.org/issues/10091
         $check_result = hash_equals((string) $storedPass, $pass) ? 1 : 0;
     }
 

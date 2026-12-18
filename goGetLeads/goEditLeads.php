@@ -22,7 +22,18 @@
  *  along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */
 
-    include_once (__DIR__ . "/goAPI.php");
+    if (realpath($_SERVER['SCRIPT_FILENAME'] ?? '') === __FILE__) {
+        http_response_code(403);
+        exit('Direct access denied');
+    }
+    require_once __DIR__ . '/leadAuthorization.php';
+    $identity = authorizeLeadResource($astDB, $goUser ?? null, $goPass ?? null, $check_result ?? null, $system_settings ?? null, $_REQUEST['lead_id'] ?? null);
+    if (!$identity || (isset($_REQUEST['list_id']) && (!is_scalar($_REQUEST['list_id']) || ((string) $_REQUEST['list_id'] !== '' && (string) $_REQUEST['list_id'] !== (string) $identity['list_id'])))) {
+        $apiresults = ['code' => '10001', 'result' => error_handle('10001')];
+        return;
+    }
+    $log_user = $identity['user'];
+    $log_group = $identity['group'];
 
 /** @var MySQLiDB $astDB */
 /** @var MySQLiDB $goDB */
@@ -38,7 +49,7 @@
 /** @var string $log_ip */
 
 
-	$list_id 											= $astDB->escape(($_REQUEST["list_id"] ?? ''));
+	$list_id = $identity['list_id'];
 	$lead_id 											= $astDB->escape(($_REQUEST["lead_id"] ?? ''));
 	$first_name 										= $astDB->escape(($_REQUEST["first_name"] ?? ''));
 	$middle_initial 									= $astDB->escape(($_REQUEST["middle_initial"] ?? ''));
@@ -124,18 +135,13 @@
 			"result" 										=> $err_msg
 		];
 	} else {
-		// check if goUser and goPass are valid
-		$fresults										= $astDB
-			->where("user", $goUser)
-			->where("pass_hash", $goPass)
-			->getOne("vicidial_users", "user,user_level");
-
-		$goapiaccess									= $astDB->getRowCount();
-		$userlevel										= is_array($fresults) ? ($fresults["user_level"] ?? 0) : 0;
+		$goapiaccess = 1;
+		$userlevel = $identity['level'];
 
 		if ($goapiaccess > 0 && $userlevel > 7) {
 			// check lead_id if it exists
 			$astDB->where("lead_id", $lead_id);
+            $astDB->where('list_id', $identity['list_id']);
 			$fresultsv 									= $astDB->get("vicidial_list");
 
 			if ($astDB->count > 0) {
@@ -220,7 +226,21 @@
 				];
 
 				$astDB->where("lead_id", $lead_id);
-				$astDB->update("vicidial_list", $data);
+                $astDB->where('list_id', $identity['list_id']);
+				$updated = $astDB->update("vicidial_list", $data);
+                if (!$updated) {
+                    $apiresults = ['result' => 'Error: Could not update lead.'];
+                    return;
+                }
+                // MySQL reports changed rows, so an unchanged match needs a scoped recheck.
+                if ($astDB->getRowCount() === 0) {
+                    $astDB->where('lead_id', $lead_id);
+                    $astDB->where('list_id', $identity['list_id']);
+                    if (!$astDB->getOne('vicidial_list', 'lead_id')) {
+                        $apiresults = ['result' => 'Error: Lead no longer available.'];
+                        return;
+                    }
+                }
 
                 if (!empty($custom_fields)) {
                     $cf_data = [];

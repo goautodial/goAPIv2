@@ -23,7 +23,32 @@
  *  along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */
 
-    include_once (__DIR__ . "/goAPI.php");
+    if (realpath($_SERVER['SCRIPT_FILENAME'] ?? '') === __FILE__) {
+        http_response_code(403);
+        exit('Direct access denied');
+    }
+
+    // Match leadAuthorization.php: never derive tenant identity from request/session metadata.
+    $account = null;
+    if (($check_result ?? null) === 1 && is_string($goUser ?? null) && $goUser !== '' && is_string($goPass ?? null) && $goPass !== '' && is_array($system_settings ?? null) && isset($system_settings['pass_hash_enabled'])) {
+        $account = $astDB->where('user', $goUser)->getOne('vicidial_users', 'user,user_level,user_group,pass,pass_hash');
+    }
+    $valid = false;
+    if (is_array($account) && ($account['user'] ?? null) === $goUser && (int) ($account['user_level'] ?? 0) > 7 && is_string($account['user_group'] ?? null) && $account['user_group'] !== '') {
+        if ($system_settings['pass_hash_enabled'] > 0) {
+            $hash = $account['pass_hash'] ?? '';
+            $valid = is_string($hash) && preg_match('/^\$2y\$/', $hash) && (password_verify($goPass, $hash) || hash_equals($hash, $goPass));
+        } else {
+            $password = $account['pass'] ?? '';
+            $valid = is_string($password) && $password !== '' && hash_equals($password, $goPass);
+        }
+    }
+    if (!$valid) {
+        $apiresults = ['code' => '10001', 'result' => error_handle('10001')];
+        return;
+    }
+    $log_user = $account['user'];
+    $log_group = $account['user_group'];
 
 /** @var MySQLiDB $astDB */
 /** @var MySQLiDB $goDB */
@@ -85,15 +110,9 @@
 			"result" 										=> $err_msg
 		];
     } else {
-		// check if goUser and goPass are valid
-		$fresults										= $astDB
-			->where("user", $goUser)
-			->where("pass_hash", $goPass)
-			->getOne("vicidial_users", "user,user_level,user_group");
-
-		$goapiaccess									= $astDB->getRowCount();
-		$userlevel										= is_array($fresults) ? ($fresults["user_level"] ?? 0) : 0;
-		$usergroup										= is_array($fresults) ? ($fresults["user_group"] ?? '') : '';
+		$goapiaccess = 1;
+		$userlevel = (int) $account['user_level'];
+		$usergroup = $account['user_group'];
 
         $tenant                                         = ($userlevel < 9 && $usergroup !== "ADMIN") ? 1 : 0;
 
@@ -129,18 +148,18 @@
 			if (is_array($array_camp)) {
 				$listids								= $astDB
 				->where("campaign_id", $array_camp, "IN")
+                ->where("user_group", $usergroup)
 				->get("vicidial_lists", NULL, "list_id");
 			}
 
 			if ($astDB->count > 0){
 				foreach ((is_array($listids) ? $listids : []) as $listid) {
-					$list_ids[]							= $listid["list_id"] ?? '';
+                    $id = $listid['list_id'] ?? null;
+                    if ((is_string($id) || is_int($id)) && preg_match('/^[0-9]+$/D', (string) $id)) {
+                        $list_ids[] = (string) $id;
+                    }
 				}
 
-                if (!in_array(998, (is_array($list_ids) ? $list_ids : [])) || !in_array(999, (is_array($list_ids) ? $list_ids : []))) {
-                    $list_ids[] = 998;
-                    $list_ids[] = 999;
-                }
 			}
 
             $search_filter = "";
@@ -161,11 +180,7 @@
 				// $astDB->where("status", $disposition_filter);
 			}
 
-			if (!empty($list_filter)) {
-				$list_ids_filter = "list_id = '$list_filter'";
-                $list_ids_filter2 = "AND vl.list_id = '$list_filter'";
-				// $astDB->where("list_id", $list_filter);
-			}
+
 
             $filterAddress = "";
 			if (!empty($address_filter)) {
@@ -207,11 +222,12 @@
                 $list_ids = ["-1"];
             }
 
-            if (empty($list_filter)) {
-                // $astDB->where("list_id", $list_ids, "IN");
-                $list_ids_string = implode(',', $list_ids);
-                $list_ids_filter = "list_id IN ($list_ids_string)";
-                $list_ids_filter2 = "AND vl.list_id IN ($list_ids_string)";
+            $list_ids_string = implode(',', $list_ids);
+            $list_ids_filter = "list_id IN ($list_ids_string)";
+            $list_ids_filter2 = "AND vi.list_id IN ($list_ids_string) AND vl.list_id IN ($list_ids_string)";
+            if ($list_filter !== '') {
+                $list_ids_filter .= " AND list_id = '$list_filter'";
+                $list_ids_filter2 .= " AND vl.list_id = '$list_filter'";
             }
 
 			// $fresultsv 									= $astDB->get("vicidial_list", $limit, array("lead_id", "list_id", "first_name", "middle_initial", "last_name", "phone_number", "status", "last_local_call_time"));
@@ -236,7 +252,7 @@
                             vl.phone_number,
                             vl.status
                             FROM vicidial_log vl, vicidial_list vi
-                            WHERE vl.lead_id=vi.lead_id $list_ids_filter2 $date_filter2 $filterDispo2 $filterCity2 $filterState2 $search_filter2 $filterAddress
+                            WHERE vl.lead_id=vi.lead_id $list_ids_filter2 $date_filter2 $filterDispo2 $filterCity2 $filterState2 $search_filter2 $filterAddress2
                             LIMIT $limit)";
             $fresultsv                                  = $astDB->rawQuery($fresultsv_query);
 

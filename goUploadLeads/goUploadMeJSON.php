@@ -5,6 +5,7 @@
  * @copyright 	Copyright (C) GOautodial Inc.
  * @author		Jericho James Milo  <james@goautodial.com>
  * @author     	Chris Lomuntad  <chris@goautodial.com>
+ * Security issue #10091 reported by Muhammad Subhan: https://goautodial.org/issues/10091
  *
  * @par <b>License</b>:
  *  This program is free software: you can redistribute it and/or modify
@@ -20,7 +21,34 @@
  *  You should have received a copy of the GNU Affero General Public License
  *  along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */
-	include_once (__DIR__ . "/goAPI.php");
+	if (realpath($_SERVER['SCRIPT_FILENAME'] ?? '') === __FILE__) {
+		http_response_code(403);
+		exit('Direct access denied');
+	}
+
+	// The dispatcher can accept empty credentials for a missing account; verify again.
+	$uploadAccount = null;
+	if (($check_result ?? 0) === 1 && !empty($goUser) && is_string($goPass ?? null) && $goPass !== '' && isset($astDB)) {
+		$astDB->where('user', $goUser);
+		$uploadAccount = $astDB->getOne('vicidial_users', 'user,user_level,user_group,pass,pass_hash');
+	}
+	$uploadAuthenticated = false;
+	if (is_array($uploadAccount) && ($uploadAccount['user'] ?? '') === $goUser && is_array($system_settings ?? null) && isset($system_settings['pass_hash_enabled'])) {
+		if ($system_settings['pass_hash_enabled'] > 0) {
+			$hash = $uploadAccount['pass_hash'] ?? '';
+			$uploadAuthenticated = is_string($hash) && preg_match('/^\$2y\$/', $hash) && (password_verify($goPass, $hash) || hash_equals($hash, $goPass));
+		} else {
+			$storedPass = $uploadAccount['pass'] ?? '';
+			$uploadAuthenticated = is_string($storedPass) && $storedPass !== '' && hash_equals($storedPass, $goPass);
+		}
+	}
+	$uploadGroup = is_array($uploadAccount) ? ($uploadAccount['user_group'] ?? '') : '';
+	if (!$uploadAuthenticated || (int) ($uploadAccount['user_level'] ?? 0) <= 7 || !is_string($uploadGroup) || $uploadGroup === '') {
+		$apiresults = ['result' => 'error', 'message' => 'Upload access denied.'];
+		return;
+	}
+	$log_user = $goUser;
+	$log_group = $uploadGroup;
 
 /** @var MySQLiDB $astDB */
 /** @var MySQLiDB $goDB */
@@ -49,8 +77,34 @@
 	}else{
 		$jsonData = $jsonDataPost;
 	}
-	$list_id = preg_replace('/\D+/', '', (string) ($jsonData['list_id'] ?? ''));
+	$list_id = $jsonData['list_id'] ?? '';
+	if ((!is_string($list_id) && !is_int($list_id)) || !preg_match('/^[0-9]+$/D', (string) $list_id)) {
+		$apiresults = ['result' => 'error', 'message' => 'Invalid list ID.'];
+		return;
+	}
+	$list_id = (string) $list_id;
+	$astDB->where('list_id', $list_id);
+	if (strtoupper($uploadGroup) !== 'ADMIN') {
+		$astDB->where('user_group', $uploadGroup);
+	}
+	$uploadList = $astDB->getOne('vicidial_lists', 'list_id');
+	if (!is_array($uploadList) || !isset($uploadList['list_id'])) {
+		$apiresults = ['result' => 'error', 'message' => 'List not found or access denied.'];
+		return;
+	}
 	$leads = is_array($jsonData['leads'] ?? null) ? $jsonData['leads'] : [];
+	// Validate the entire batch before writing any lead or custom field.
+	foreach ($leads as $lead) {
+		foreach ((is_array($lead['fields'] ?? null) ? $lead['fields'] : []) as $field) {
+			if (is_array($field) && ($field['FieldName'] ?? '') === 'list_id' && ($field['FieldType'] ?? '') !== 'custom') {
+				$value = $field['FieldValue'] ?? null;
+				if ((!is_string($value) && !is_int($value)) || (string) $value !== $list_id) {
+					$apiresults = ['result' => 'error', 'message' => 'Lead list ID does not match the selected list.'];
+					return;
+				}
+			}
+		}
+	}
 	$baseFields = ["lead_id", "entry_date", "status", "vendor_lead_code", "list_id", "gmt_offset_now", "phone_code", "phone_number", "title", "first_name", "middle_initial", "last_name", "address1", "address2", "address3", "city", "state", "province", "postal_code", "country_code", "gender", "date_of_birth", "alt_phone", "email", "security_phrase", "comments", "entry_list_id"];
 
 	$resultOfInserts = [];
@@ -190,6 +244,7 @@
 		"status" => "NEW",
 	];
 	$insertData = array_merge($defaultData, $fixData);
+	$insertData['list_id'] = $list_id;
 	$resultInsertList = $astDB->insert("vicidial_list", $insertData);
     	if($resultInsertList){
     		//true

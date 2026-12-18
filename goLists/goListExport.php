@@ -1,4 +1,4 @@
- <?php
+<?php
  /**
  * @file        goListExport.php
  * @brief       API to export list
@@ -21,6 +21,10 @@
  *  along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */
 
+	if (realpath($_SERVER['SCRIPT_FILENAME'] ?? '') === __FILE__) {
+		http_response_code(403);
+		exit('Direct access denied');
+	}
 	ini_set('memory_limit', '2048M');
 	include_once (__DIR__ . "/goAPI.php");
 
@@ -38,11 +42,18 @@
 /** @var string $log_ip */
 
 
-	$list_id 											= $astDB->escape(($_REQUEST["list_id"] ?? ''));
-	$limit 												= $astDB->escape(($_REQUEST['limit'] ?? ''));
-	$offset 											= $astDB->escape(($_REQUEST['offset'] ?? ''));
+	if (!(include __DIR__ . '/goListExportAuthorization.php')) {
+		return;
+	}
+	$limit = $_REQUEST['limit'] ?? '';
+	$offset = $_REQUEST['offset'] ?? '';
+	if (($limit !== '' || $offset !== '') &&
+		(!is_scalar($limit) || !is_scalar($offset) || !preg_match('/^[0-9]+$/D', (string) $limit) || !preg_match('/^[0-9]+$/D', (string) $offset) || (int) $limit < 1)) {
+		$apiresults = ['result' => 'Error: Invalid pagination.'];
+		return;
+	}
 
-	if($limit != NULL && $offset != NULL){
+	if ($limit !== '' && $offset !== '') {
 		$limit_SQL = "LIMIT $offset, $limit";
 	} else {
 		$limit_SQL = "";
@@ -50,36 +61,6 @@
 
 	$csv_row = "";
 
-	// Error Checking
-	if (empty($goUser) || is_null($goUser)) {
-		$apiresults 									= [
-			"result" 										=> "Error: goAPI User Not Defined."
-		];
-	} elseif (empty($goPass) || is_null($goPass)) {
-		$apiresults 									= [
-			"result" 										=> "Error: goAPI Password Not Defined."
-		];
-	} elseif (empty($log_user) || is_null($log_user)) {
-		$apiresults 									= [
-			"result" 										=> "Error: Session User Not Defined."
-		];
-	} elseif (empty($list_id) || is_null($list_id)) {
-		$err_msg 										= error_handle("10107");
-        $apiresults 									= [
-			"code" 											=> "10107",
-			"result" 										=> $err_msg
-		];
-    } else {
-		// check if goUser and goPass are valid
-		$fresults										= $astDB
-			->where("user", $goUser)
-			->where("pass_hash", $goPass)
-			->getOne("vicidial_users", "user,user_level");
-
-		$goapiaccess									= $astDB->getRowCount();
-		$userlevel										= is_array($fresults) ? (int) ($fresults["user_level"] ?? 0) : 0;
-
-		if ($goapiaccess > 0 && $userlevel > 7) {
 			$fetch 										= $astDB->getOne('system_settings', 'custom_fields_enabled');
 			$custom_fields_enabled 						= is_array($fetch) ? (int) ($fetch["custom_fields_enabled"] ?? 0) : 0;
 			$added_custom_SQL  							= "";
@@ -166,14 +147,6 @@
 				"query" 									=> $stmt,
 				"query_custom_list" 						=> $custom_table ?? ''
 			];
-		} else {
-			$err_msg 									= error_handle("10001");
-			$apiresults 								= [
-				"code" 										=> "10001",
-				"result" 									=> $err_msg
-			];
-		}
-	}
 
 
 ?>

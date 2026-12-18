@@ -21,7 +21,18 @@
  *  along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */
 
-	include_once (__DIR__ . "/goAPI.php");
+    if (realpath($_SERVER['SCRIPT_FILENAME'] ?? '') === __FILE__) {
+        http_response_code(403);
+        exit('Direct access denied');
+    }
+    require_once __DIR__ . '/leadAuthorization.php';
+    $identity = authorizeLeadResource($astDB, $goUser ?? null, $goPass ?? null, $check_result ?? null, $system_settings ?? null, $_REQUEST['lead_id'] ?? null);
+    if (!$identity) {
+        $apiresults = ['code' => '10001', 'result' => error_handle('10001')];
+        return;
+    }
+    $log_user = $identity['user'];
+    $log_group = $identity['group'];
 
 /** @var MySQLiDB $astDB */
 /** @var MySQLiDB $goDB */
@@ -67,17 +78,12 @@
 			"result" 										=> $err_msg
 		];
     } else {
-		// check if goUser and goPass are valid
-		$fresults										= $astDB
-			->where("user", $goUser)
-			->where("pass_hash", $goPass)
-			->getOne("vicidial_users", "user,user_level");
-
-		$goapiaccess									= $astDB->getRowCount();
-		$userlevel										= is_array($fresults) ? ($fresults["user_level"] ?? 0) : 0;
+		$goapiaccess = 1;
+		$userlevel = $identity['level'];
 
 		if ($goapiaccess > 0 && $userlevel > 7) {
 			$astDB->where('lead_id', $lead_id);
+            $astDB->where('list_id', $identity['list_id']);
 			$fresults 									= $astDB->getOne('vicidial_list');
 			$list_id 									= is_array($fresults) ? ($fresults['list_id'] ?? '') : '';
 			$is_customer 								= 0;
@@ -97,13 +103,11 @@
 				$tenant									= (checkIfTenant($log_group, $goDB)) ? 1 : 0;
 
 				if ($tenant) {
-					$astDB->where("user_group", $log_group);
-					$astDB->orWhere("user_group", "---ALL---");
+					$astDB->where("user_group", [$log_group, "---ALL---"], "IN");
 				} else {
 					if (strtoupper((string) $log_group) !== 'ADMIN') {
 						if ($userlevel > 8) {
-							$astDB->where("user_group", $log_group);
-							$astDB->orWhere("user_group", "---ALL---");
+							$astDB->where("user_group", [$log_group, "---ALL---"], "IN");
 						}
 					}
 				}
@@ -135,13 +139,11 @@
 				];
 
 				if ($tenant) {
-					$astDB->where("user_group", $log_group);
-					$astDB->orWhere("user_group", "---ALL---");
+					$astDB->where("user_group", [$log_group, "---ALL---"], "IN");
 				} else {
 					if (strtoupper((string) $log_group) !== 'ADMIN') {
 						if ($userlevel > 8) {
-							$astDB->where("user_group", $log_group);
-							$astDB->orWhere("user_group", "---ALL---");
+							$astDB->where("user_group", [$log_group, "---ALL---"], "IN");
 						}
 					}
 				}
@@ -173,13 +175,11 @@
 				];
 
 				if ($tenant) {
-					$astDB->where("user_group", $log_group);
-					$astDB->orWhere("user_group", "---ALL---");
+					$astDB->where("user_group", [$log_group, "---ALL---"], "IN");
 				} else {
 					if (strtoupper((string) $log_group) !== 'ADMIN') {
 						if ($userlevel > 8) {
-							$astDB->where("user_group", $log_group);
-							$astDB->orWhere("user_group", "---ALL---");
+							$astDB->where("user_group", [$log_group, "---ALL---"], "IN");
 						}
 					}
 				}

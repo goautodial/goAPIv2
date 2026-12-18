@@ -37,6 +37,7 @@
 /** @var string $log_ip */
 
 
+	// Security issue #10061 reported by Muhammad Subhan: https://goautodial.org/issues/10061
 	$requestedUser = $_REQUEST['goUserID'] ?? '';
 	$user = is_string($requestedUser) ? $astDB->escape($requestedUser) : '';
 	$isPBP 											= $astDB->escape(($_REQUEST['isPBP'] ?? ''));

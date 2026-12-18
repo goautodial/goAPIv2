@@ -77,7 +77,7 @@ $VDterm_reason = '';
 $ext_priority ??= 1;
 $FROMvdc ??= 'YES';
 
-// Authorize all targets before queuing manager commands or changing recording state.
+// Authorize targets before side effects; issue #10073 reported by Muhammad Subhan (Subhan1794): https://goautodial.org/issues/10073
 $authorized = false;
 $deny_reason = 'invalid request';
 $recording = null;

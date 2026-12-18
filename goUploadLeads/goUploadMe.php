@@ -5,6 +5,7 @@
  * @copyright 	Copyright (C) GOautodial Inc.
  * @author		Jericho James Milo  <james@goautodial.com>
  * @author     	Chris Lomuntad  <chris@goautodial.com>
+ * Security issue #10091 reported by Muhammad Subhan: https://goautodial.org/issues/10091
  *
  * @par <b>License</b>:
  *  This program is free software: you can redistribute it and/or modify
@@ -20,7 +21,48 @@
  *  You should have received a copy of the GNU Affero General Public License
  *  along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */
-	include_once (__DIR__ . "/goAPI.php");
+	if (realpath($_SERVER['SCRIPT_FILENAME'] ?? '') === __FILE__) {
+		http_response_code(403);
+		exit('Direct access denied');
+	}
+
+	// The dispatcher can accept empty credentials for a missing account; verify again.
+	$uploadAccount = null;
+	if (($check_result ?? 0) === 1 && !empty($goUser) && is_string($goPass ?? null) && $goPass !== '' && isset($astDB)) {
+		$astDB->where('user', $goUser);
+		$uploadAccount = $astDB->getOne('vicidial_users', 'user,user_level,user_group,pass,pass_hash');
+	}
+	$uploadAuthenticated = false;
+	if (is_array($uploadAccount) && ($uploadAccount['user'] ?? '') === $goUser && is_array($system_settings ?? null) && isset($system_settings['pass_hash_enabled'])) {
+		if ($system_settings['pass_hash_enabled'] > 0) {
+			$hash = $uploadAccount['pass_hash'] ?? '';
+			$uploadAuthenticated = is_string($hash) && preg_match('/^\$2y\$/', $hash) && (password_verify($goPass, $hash) || hash_equals($hash, $goPass));
+		} else {
+			$storedPass = $uploadAccount['pass'] ?? '';
+			$uploadAuthenticated = is_string($storedPass) && $storedPass !== '' && hash_equals($storedPass, $goPass);
+		}
+	}
+	$uploadGroup = is_array($uploadAccount) ? ($uploadAccount['user_group'] ?? '') : '';
+	if (!$uploadAuthenticated || (int) ($uploadAccount['user_level'] ?? 0) <= 7 || !is_string($uploadGroup) || $uploadGroup === '') {
+		$apiresults = ['result' => 'error', 'message' => 'Upload access denied.'];
+		return;
+	}
+	$uploadListId = $_REQUEST['goListId'] ?? '';
+	if ((!is_string($uploadListId) && !is_int($uploadListId)) || !preg_match('/^[0-9]+$/D', (string) $uploadListId)) {
+		$apiresults = ['result' => 'error', 'message' => 'Invalid list ID.'];
+		return;
+	}
+	$astDB->where('list_id', (string) $uploadListId);
+	if (strtoupper($uploadGroup) !== 'ADMIN') {
+		$astDB->where('user_group', $uploadGroup);
+	}
+	$uploadList = $astDB->getOne('vicidial_lists', 'list_id');
+	if (!is_array($uploadList) || !isset($uploadList['list_id'])) {
+		$apiresults = ['result' => 'error', 'message' => 'List not found or access denied.'];
+		return;
+	}
+	$log_user = $goUser;
+	$log_group = $uploadGroup;
 
 /** @var MySQLiDB $astDB */
 /** @var MySQLiDB $goDB */
@@ -54,7 +96,7 @@
 	}
 
 	$thefile = $_FILES['goFileMe']['tmp_name'];
-	$theList = $astDB->escape(($_REQUEST["goListId"] ?? ''));
+	$theList = (string) $uploadListId;
 	$goDupcheck = $astDB->escape(($_REQUEST["goDupcheck"] ?? ''));
 	$goCountInsertedLeads = 0;
 	$counter = 0;
