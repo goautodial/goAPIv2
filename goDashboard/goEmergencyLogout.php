@@ -21,7 +21,39 @@
  *  along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */
 
+	// Security issue reported by Muhammad Subhan.
+	if (isset($_SERVER['SCRIPT_FILENAME']) && realpath($_SERVER['SCRIPT_FILENAME']) === __FILE__) {
+		http_response_code(403);
+		exit;
+	}
 	include_once (__DIR__ . "/goAPI.php");
+
+	// Only the dispatcher-authenticated account can supply the actor and scope.
+	if (($check_result ?? 0) !== 1 || ($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST' ||
+		!is_string($goUser ?? null) || $goUser === '' || !is_string($_POST['goUserAgent'] ?? null) || trim($_POST['goUserAgent']) === '') {
+		$apiresults = ['result' => 'error'];
+		return;
+	}
+	$actor = $astDB->where('user', $goUser)->getOne('vicidial_users', 'user,user_group,user_level,active');
+	if (!is_array($actor) || ($actor['user'] ?? null) !== $goUser || (string) ($actor['user_level'] ?? '') !== '9' ||
+		($actor['active'] ?? null) !== 'Y' || !is_string($actor['user_group'] ?? null) || $actor['user_group'] === '') {
+		$apiresults = ['result' => 'error'];
+		return;
+	}
+	$access = $goDB->where('user_group', $actor['user_group'])->getOne('user_access_group', 'permissions');
+	$permissions = json_decode((string) ($access['permissions'] ?? ''));
+	if (($permissions->user->user_update ?? null) !== 'U') {
+		$apiresults = ['result' => 'error'];
+		return;
+	}
+	$target = $astDB->where('user', $_POST['goUserAgent'])->where('user_group', $actor['user_group'])->getOne('vicidial_users', 'user');
+	if (!is_array($target) || ($target['user'] ?? null) !== $_POST['goUserAgent']) {
+		$apiresults = ['result' => 'error'];
+		return;
+	}
+	$log_user = $actor['user'];
+	$log_group = $actor['user_group'];
+	$log_ip = $_SERVER['REMOTE_ADDR'] ?? '';
 
 /** @var MySQLiDB $astDB */
 /** @var MySQLiDB $goDB */
@@ -37,7 +69,7 @@
 /** @var string $log_ip */
 
 
-	$user_name 											= $astDB->escape(($_REQUEST['goUserAgent'] ?? ''));
+	$user_name = $_POST['goUserAgent'];
 	$LogoutKickAll										= isset($_REQUEST['LogoutKickAll']) ? $astDB->escape($_REQUEST['LogoutKickAll']) : null;
 
 	// ERROR CHECKING
@@ -55,13 +87,8 @@
 		];
 	} else {
 		// check if goUser and goPass are valid
-		$fresults										= $astDB
-			->where("user", $goUser)
-			->where("pass_hash", $goPass)
-			->getOne("vicidial_users", "user,user_level");
-
-		$goapiaccess									= $astDB->getRowCount();
-		$userlevel										= $fresults["user_level"];
+		$goapiaccess = 1;
+		$userlevel = (int) $actor['user_level'];
 
 		if ($goapiaccess > 0 && $userlevel > 7) {
 			if (!empty($user_name)) {
