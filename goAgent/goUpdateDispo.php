@@ -105,6 +105,18 @@ if ($is_logged_in) {
 		$message = "Dispo Choice or Lead ID is NOT valid";
 		$errorcnt++;
 	} else {
+		// Issue #10079, reported by Muhammad Subhan: https://goautodial.org/issues/10079
+		// Resolve an owned log before making changes; never fall back to the supplied ID.
+		$astDB->where('agent_log_id', $agent_log_id ?? '', '<=');
+		$astDB->where('lead_id', $lead_id);
+		$astDB->where('user', $goUser);
+		$astDB->orderBy('agent_log_id', 'desc');
+		$dispo_agent_log = $astDB->getOne('vicidial_agent_log', 'dispo_epoch,dispo_sec,talk_epoch,wait_epoch,lead_id,comments,agent_log_id,uniqueid');
+		if (!is_array($dispo_agent_log) || !isset($dispo_agent_log['agent_log_id'])) {
+			$APIResult = [ 'result' => 'error', 'message' => 'No matching agent log found for this lead' ];
+			return;
+		}
+		$agent_log_id = $dispo_agent_log['agent_log_id'];
 		if (!isset($recipient)) {
 			$recipient = 'ANYONE';
 		}
@@ -328,7 +340,9 @@ if ($is_logged_in) {
 
 				//$stmt="UPDATE vicidial_live_agents set ring_callerid='' where ring_callerid='$MDnextCID';";
 				$ringCallerIdColumn = $astDB->rawQuery("SHOW COLUMNS FROM `vicidial_live_agents` LIKE 'ring_callerid'");
-				if (is_array($ringCallerIdColumn) && count($ringCallerIdColumn) > 0) {
+				if ($MDnextCID !== '' && is_array($ringCallerIdColumn) && count($ringCallerIdColumn) > 0) {
+					$astDB->where('user', $goUser);
+					$astDB->where('server_ip', $server_ip);
 					$astDB->where('ring_callerid', $MDnextCID);
 					$rslt = $astDB->update('vicidial_live_agents', ['ring_callerid' => '']);
 				}
@@ -404,14 +418,8 @@ if ($is_logged_in) {
 	if ($errorcnt < 1) {
 		$dispo_sec = 0;
 		$StarTtime = date("U");
-		//$stmt = "SELECT dispo_epoch,dispo_sec,talk_epoch,wait_epoch,lead_id,comments,agent_log_id from vicidial_agent_log where agent_log_id <='$agent_log_id' and lead_id='$lead_id' order by agent_log_id desc limit 1;";
-		$astDB->where('agent_log_id', $agent_log_id, '<=');
-		$astDB->where('lead_id', $lead_id);
-		$astDB->orderBy('agent_log_id', 'desc');
-		$rslt = $astDB->getOne('vicidial_agent_log', 'dispo_epoch,dispo_sec,talk_epoch,wait_epoch,lead_id,comments,agent_log_id,uniqueid');
-		$VDpr_ct = $astDB->getRowCount();
-		if ($VDpr_ct > 0) {
-			$agent_log_id = $rslt['agent_log_id'];
+		$rslt = $dispo_agent_log;
+		{
 			if ($uniqueid === '' && !empty($rslt['uniqueid'])) {
 				$uniqueid = (string) $rslt['uniqueid'];
 			}
@@ -459,6 +467,8 @@ if ($is_logged_in) {
 		}
 		//$stmt="UPDATE vicidial_agent_log set dispo_sec='$dispo_sec',status='$log_dispo_choice',uniqueid='$uniqueid' $dispo_epochSQL $lead_id_commentsSQL where agent_log_id='$agent_log_id';";
 		$astDB->where('agent_log_id', $agent_log_id);
+		$astDB->where('lead_id', $lead_id);
+		$astDB->where('user', $goUser);
 		$rslt = $astDB->update('vicidial_agent_log', $updateData);
 
 		//$stmt="UPDATE vicidial_campaigns set campaign_calldate='$NOW_TIME' where campaign_id='$campaign';";

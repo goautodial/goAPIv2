@@ -20,27 +20,22 @@
  *  along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */
 
-$is_logged_in = check_agent_login($astDB, $goUser);
+// Issue #10076, reported by Muhammad Subhan: https://goautodial.org/issues/10076
+$allowedFields = [ 'external_transferconf' => 'external_transferconf' ];
+$requestedField = $_GET['goComments'] ?? $_POST['goComments'] ?? null;
 
-$agent = get_settings('user', $astDB, $goUser);
-
-if (isset($_GET['goServerIP'])) { $server_ip = $astDB->escape($_GET['goServerIP']); }
-    else if (isset($_POST['goServerIP'])) { $server_ip = $astDB->escape($_POST['goServerIP']); }
-if (isset($_GET['goSessionName'])) { $session_name = $astDB->escape($_GET['goSessionName']); }
-    else if (isset($_POST['goSessionName'])) { $session_name = $astDB->escape($_POST['goSessionName']); }
-if (isset($_GET['goComments'])) { $comments = $astDB->escape($_GET['goComments']); }
-    else if (isset($_POST['goComments'])) { $comments = $astDB->escape($_POST['goComments']); }
-
-$user = $agent->user;
-
-if ($is_logged_in) {
-	//$stmt="UPDATE vicidial_live_agents SET $comments='' where user='$user';";
-    $astDB->where('user', $user);
-    $rslt = $astDB->update('vicidial_live_agents', [ "$comments" => '' ]);
-
-	//echo "DONE: $comments";
-    $APIResult = [ "result" => "success", "message" => "DONE: $comments" ];
-} else {
+if (($auth ?? 0) !== 1 || !isset($goUser) || !is_string($goUser) || $goUser === '') {
+    $APIResult = [ "result" => "error", "message" => "Authentication required" ];
+} else if (!is_string($requestedField) || !isset($allowedFields[$requestedField])) {
+    $APIResult = [ "result" => "error", "message" => "Invalid API field" ];
+} else if (!check_agent_login($astDB, $goUser)) {
     $APIResult = [ "result" => "error", "message" => "Agent '$goUser' is currently NOT logged in" ];
+} else {
+    $field = $allowedFields[$requestedField];
+    $astDB->where('user', $goUser);
+    $rslt = $astDB->update('vicidial_live_agents', [ $field => '' ]);
+    $APIResult = $rslt
+        ? [ "result" => "success", "message" => "DONE: $field" ]
+        : [ "result" => "error", "message" => "Unable to clear API field" ];
 }
 ?>
