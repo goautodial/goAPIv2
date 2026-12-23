@@ -4,6 +4,7 @@
  * @brief 		API for Agent UI
  * @copyright 	Copyright (C) GOautodial Inc.
  * @author     	Chris Lomuntad <chris@goautodial.com>
+ * @credit     	Muhammad #10058
  *
  * @par <b>License</b>:
  *  This program is free software: you can redistribute it and/or modify
@@ -20,21 +21,26 @@
  *  along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */
 
+if (($auth ?? 0) !== 1 || empty($allowedAPIAccess) || !isset($goUser) || !is_string($goUser) || $goUser === '') {
+    $APIResult = ["result" => "error", "message" => "Access denied"];
+    return;
+}
+
+$campaign = $campaign ?? '';
+
 //$is_logged_in = check_agent_login($astDB, $goUser);
 //
 //$agent = get_settings('user', $astDB, $goUser);
 $settings = get_settings('system', $astDB);
-$user_id = '';
+
 //$user_group = $agent->user_group;
 
 if (isset($_GET['goServerIP'])) { $server_ip = $astDB->escape($_GET['goServerIP']); }
     else if (isset($_POST['goServerIP'])) { $server_ip = $astDB->escape($_POST['goServerIP']); }
 if (isset($_GET['goSessionName'])) { $session_name = $astDB->escape($_GET['goSessionName']); }
     else if (isset($_POST['goSessionName'])) { $session_name = $astDB->escape($_POST['goSessionName']); }
-if (isset($_GET['goUserID'])) { $user_id = $astDB->escape($_GET['goUserID']); }
-    else if (isset($_POST['goUserID'])) { $user_id = $astDB->escape($_POST['goUserID']); }
-
-$user = ((string) $user_id !== '') ? $user_id : $goUser;
+// The dispatcher authenticates goUser; goUserID must not select another agent.
+$user = $goUser;
 
 $astDB->where('user', $user);
 $astDB->where('campaign_id', $campaign);
@@ -44,7 +50,7 @@ $astDB->where('recipient', 'USERONLY');
 $astDB->update('vicidial_callbacks', ['status' => 'INACTIVE']);
 
 $campaignCBhoursSQL = '';
-//$stmt = "SELECT callback_hours_block from vicidial_campaigns where campaign_id='$campaign';";
+$callbackParams = [$user];
 $astDB->where('campaign_id', $campaign);
 $rslt = $astDB->getOne('vicidial_campaigns', 'callback_hours_block');
 $camp_count = $astDB->getRowCount();
@@ -53,17 +59,21 @@ if ($camp_count > 0) {
 	$callback_hours_block = $rslt['callback_hours_block'];
 	if ($callback_hours_block > 0) {
 		$x_hours_ago = date("Y-m-d H:i:s", mktime(date("H")-$callback_hours_block, date("i"), date("s"), date("m"), date("d"), date("Y")));
-		$campaignCBhoursSQL = "AND entry_time < '{$x_hours_ago}'";
+		$campaignCBhoursSQL = 'AND entry_time < ?';
 	}
 }
 
 // All Callbacks
 $campaignCBsql = '';
 if ($settings->agentonly_callback_campaign_lock > 0 && (string) $campaign !== '') {
-	$campaignCBsql = "AND campaign_id='{$campaign}'";
+	$campaignCBsql = 'AND campaign_id=?';
+	$callbackParams[] = $campaign;
 }
-$stmt = "SELECT * FROM vicidial_callbacks WHERE recipient='USERONLY' AND user='$user' $campaignCBsql $campaignCBhoursSQL AND status NOT IN('INACTIVE','DEAD') ORDER BY callback_time ASC;";
-$rslt = $astDB->rawQuery($stmt);
+if ($campaignCBhoursSQL !== '') {
+	$callbackParams[] = $x_hours_ago;
+}
+$stmt = "SELECT * FROM vicidial_callbacks WHERE recipient='USERONLY' AND user=? $campaignCBsql $campaignCBhoursSQL AND status NOT IN('INACTIVE','DEAD') ORDER BY callback_time ASC;";
+$rslt = $astDB->rawQuery($stmt, $callbackParams);
 $cbcount = $astDB->getRowCount();
 $cb_all = [];
 if ($cbcount) {
@@ -87,8 +97,8 @@ if ($cbcount) {
 }
 
 // Live Callbacks
-$stmt = "SELECT * FROM vicidial_callbacks WHERE recipient='USERONLY' AND user='$user' $campaignCBsql $campaignCBhoursSQL AND status IN('LIVE') ORDER BY callback_time ASC;";
-$rslt = $astDB->rawQuery($stmt);
+$stmt = "SELECT * FROM vicidial_callbacks WHERE recipient='USERONLY' AND user=? $campaignCBsql $campaignCBhoursSQL AND status IN('LIVE') ORDER BY callback_time ASC;";
+$rslt = $astDB->rawQuery($stmt, $callbackParams);
 $cbcount_live = $astDB->getRowCount();
 $cb_live = [];
 if ($cbcount_live) {
@@ -112,8 +122,8 @@ if ($cbcount_live) {
 }
 
 // Callbacks Today
-$stmt = "SELECT * FROM vicidial_callbacks WHERE recipient='USERONLY' AND user='$user' $campaignCBsql $campaignCBhoursSQL AND status NOT IN('INACTIVE','DEAD') AND callback_time BETWEEN '$NOW_DATE 00:00:00' AND '$NOW_DATE 23:59:59' ORDER BY callback_time ASC;";
-$rslt = $astDB->rawQuery($stmt);
+$stmt = "SELECT * FROM vicidial_callbacks WHERE recipient='USERONLY' AND user=? $campaignCBsql $campaignCBhoursSQL AND status NOT IN('INACTIVE','DEAD') AND callback_time BETWEEN ? AND ? ORDER BY callback_time ASC;";
+$rslt = $astDB->rawQuery($stmt, array_merge($callbackParams, ["$NOW_DATE 00:00:00", "$NOW_DATE 23:59:59"]));
 $cbcount_today = $astDB->getRowCount();
 $cb_today = [];
 if ($cbcount_today) {
