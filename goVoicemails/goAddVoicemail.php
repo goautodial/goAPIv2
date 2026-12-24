@@ -4,7 +4,7 @@
  * @brief 		API for adding voicemails
  * @copyright 	Copyright (c) 2018 GOautodial Inc.
  * @author		Demian Lizandro A. Biscocho
- * @author     	Chris Lomuntad 
+ * @author     	Chris Lomuntad
  * @author     	Jeremiah Sebastian Samatra
  *
  * @par <b>License</b>:
@@ -22,7 +22,13 @@
  *  along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */
 
+	if (realpath($_SERVER['SCRIPT_FILENAME'] ?? '') === __FILE__) {
+		http_response_code(403);
+		exit;
+	}
 	include_once (__DIR__ . "/goAPI.php");
+	require_once __DIR__ . '/voicemailAuthorization.php';
+	$voicemailGroup = voicemailAuthorizedGroup($astDB ?? null, $goDB ?? null, $goUser ?? null, $check_result ?? null, 'voicemail_create');
 
 /** @var MySQLiDB $astDB */
 /** @var MySQLiDB $goDB */
@@ -37,10 +43,14 @@
 /** @var string|false $log_group */
 /** @var string $log_ip */
 
-	
+
 	### POST or GET Variables
 	$voicemail_id 						= $astDB->escape(($_REQUEST['voicemail_id'] ?? ''));
-	$pass 								= $astDB->escape(($_REQUEST['pass'] ?? ''));
+	// PINs must come from the POST body, never the query string.
+	$pass = $_POST['pass'] ?? '';
+	$invalidPinRequest = ($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST' || !is_string($pass) ||
+		(isset($_GET['pass']) && $_GET['pass'] !== '') ||
+		(isset($_REQUEST['pass']) && $_REQUEST['pass'] !== '' && !array_key_exists('pass', $_POST));
 	$fullname 							= $astDB->escape(($_REQUEST['fullname'] ?? ''));
 	$email 								= $astDB->escape(($_REQUEST['email'] ?? ''));
 	$user_group 						= $astDB->escape(($_REQUEST['user_group'] ?? ''));
@@ -50,14 +60,14 @@
     $defActive 							= [
 		"Y",
 		"N"
-	]; 
+	];
 
 
-	### ERROR CHECKING 					
-	if (!isset($session_user) || is_null($session_user)){
-		$apiresults 					= [
-			"result" 						=> "Error: Session User Not Defined."
-		];
+	### ERROR CHECKING
+	if ($voicemailGroup === false || $voicemailGroup === '---ALL---' || $user_group === '' || $user_group === '---ALL---' || ($voicemailGroup !== null && $user_group !== $voicemailGroup)){
+		$apiresults = ["result" => "Error: Permission denied."];
+	} elseif ($invalidPinRequest) {
+		$apiresults = ["result" => "Error: Voicemail creation requires POST without a query-string PIN."];
 	} elseif ($voicemail_id == null || strlen((string) $voicemail_id) < 3) {
 		$apiresults 					= [
 			"result" 						=> "Error: Set a value for Voicemail ID."
@@ -79,13 +89,18 @@
 			"result" 						=> "Error: Invalid email format."
 		];
 	} else {
-		if (checkIfTenant($log_group, $goDB)) {
-			//$astDB->where("user_group", $log_group);
-		}					
-		
+
+		if ($voicemailGroup === null) {
+			$astDB->where('user_group', $user_group);
+			$group = $astDB->getOne('vicidial_user_groups', 'user_group');
+			if (!is_array($group) || ($group['user_group'] ?? null) !== $user_group) {
+				$apiresults = ['result' => 'Error: Invalid user group.'];
+				return;
+			}
+		}
 		$astDB->where("voicemail_id", $voicemail_id);
 		$astDB->getOne("vicidial_voicemail");
-		
+
 		if ($astDB->count > 0) {
 			$apiresults 				= [
 				"result" 					=> "Error: Add failed, Duplicate voicemail ID found!"
@@ -99,13 +114,12 @@
 				'email' 					=> $email,
 				'user_group' 				=> $user_group
 			];
-			
-			$q_insert					= $astDB->insert('vicidial_voicemail', $data);			
-			$log_id 					= log_action($goDB, 'ADD', $log_user, $log_ip, "Added new voicemail. ID: $voicemail_id", $log_group, $astDB->getLastQuery());
-			
+
+			$q_insert					= $astDB->insert('vicidial_voicemail', $data);
 			if($q_insert){
+				$log_id = log_action($goDB, 'ADD', $goUser, $_SERVER['REMOTE_ADDR'] ?? '', "Added new voicemail. ID: $voicemail_id", $voicemailGroup ?? 'ADMIN');
 				rebuildconfQuery($astDB);
-				
+
 				$apiresults 			= [
 					"result" 				=> "success",
 					"data" 					=> $q_insert

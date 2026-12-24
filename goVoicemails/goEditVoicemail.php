@@ -22,7 +22,13 @@
  *  along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */
 
+	if (realpath($_SERVER['SCRIPT_FILENAME'] ?? '') === __FILE__) {
+		http_response_code(403);
+		exit;
+	}
 	include_once (__DIR__ . "/goAPI.php");
+	require_once __DIR__ . '/voicemailAuthorization.php';
+	$voicemailGroup = voicemailAuthorizedGroup($astDB, $goDB, $goUser ?? null, $check_result ?? null, 'voicemail_update');
 
 /** @var MySQLiDB $astDB */
 /** @var MySQLiDB $goDB */
@@ -40,7 +46,11 @@
 
 	### POST or GET Variables
 	$voicemail_id 						= $astDB->escape(($_REQUEST["voicemail_id"] ?? ''));
-	$pass 							= $astDB->escape(($_REQUEST["pass"] ?? ''));
+	$pass = $_POST['pass'] ?? '';
+	$invalidPinRequest = !is_string($pass) ||
+		(isset($_GET['pass']) && $_GET['pass'] !== '') ||
+		(($pass !== '' || (isset($_REQUEST['pass']) && $_REQUEST['pass'] !== '')) &&
+		 (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST' || !array_key_exists('pass', $_POST)));
 	$fullname 						= $astDB->escape(($_REQUEST["fullname"] ?? ''));
 	$email 							= $astDB->escape(($_REQUEST["email"] ?? ''));
 	$active 						= $astDB->escape(strtoupper(($_REQUEST["active"] ?? '')));
@@ -59,10 +69,12 @@
 	];
 
 	### ERROR CHECKING
-	if (!isset($session_user) || is_null($session_user)){
+	if ($voicemailGroup === false || $voicemailGroup === '---ALL---'){
 		$apiresults 					= [
-			"result" 						=> "Error: Session User Not Defined."
+			"result" 						=> "Error: Permission denied."
 		];
+	} elseif ($invalidPinRequest) {
+		$apiresults = ["result" => "Error: PIN changes require POST without a query-string PIN."];
 	} elseif ($voicemail_id == null || strlen((string) $voicemail_id) < 3) {
 		$apiresults 					= [
 			"result" 						=> "Error: Set a value for Voicemail ID."
@@ -84,25 +96,22 @@
 			"result" 						=> "Error: Default value for delete_vm_after_email is Y or N only."
 		];
 	} else {
-		if (checkIfTenant($log_group, $goDB)) {
-			$astDB->where("user_group", $log_group);
-			$astDB->orWhere("user_group", "---ALL---");
+		if ($voicemailGroup !== null) {
+			$astDB->where('user_group', $voicemailGroup);
 		}
 
 		$astDB->where("voicemail_id", $voicemail_id);
 		$query 							= $astDB->getOne("vicidial_voicemail");
 
 		if ($astDB->count > 0 && is_array($query)) {
-			$dataVM_pass 			= $query["pass"] ?? '';
+
 			$dataactive 			= $query["active"] ?? 'Y';
 			$datafullname 			= $query["fullname"] ?? '';
 			$dataemail 			= $query["email"] ?? '';
 			$datadeleteVMemail 		= $query["delete_vm_after_email"] ?? 'N';
 			$dataVM_greeting		= $query["voicemail_greeting"] ?? '';
 
-			if ($pass == null) {
-				$pass 					= $dataVM_pass;
-			}
+
 			if ($active == null) {
 				$active 				= $dataactive;
 			}
@@ -120,7 +129,7 @@
                         }
 
 			$data 						= [
-				"pass" 						=> $pass,
+
 				"fullname" 					=> $fullname,
 				"email" 					=> $email,
 				"active" 					=> $active,
@@ -128,11 +137,16 @@
 				"voicemail_greeting"				=> $voicemail_greeting
 			];
 
+			if ($pass !== '') {
+				$data['pass'] = $pass;
+			}
+			if ($voicemailGroup !== null) {
+				$astDB->where('user_group', $voicemailGroup);
+			}
 			$astDB->where("voicemail_id", $voicemail_id);
 			$q_update					= $astDB->update("vicidial_voicemail", $data);
-			$log_id 					= log_action($goDB, "MODIFY", $log_user, $log_ip, "Modified Voicemail ID: $voicemail_id", $log_group, $astDB->getLastQuery());
-
 			if ($q_update) {
+				$log_id = log_action($goDB, "MODIFY", $goUser, $_SERVER['REMOTE_ADDR'] ?? '', "Modified Voicemail ID: $voicemail_id", $voicemailGroup ?? 'ADMIN');
 				rebuildconfQuery($astDB);
 
 				$apiresults 			= [

@@ -19,7 +19,7 @@
  *  You should have received a copy of the GNU Affero General Public License
  *  along with this program.  If not, see <http://www.gnu.org/licenses/>.
 **/
-    
+
     include_once (__DIR__ . "/goAPI.php");
 
 /** @var MySQLiDB $astDB */
@@ -35,7 +35,7 @@
 /** @var string|false $log_group */
 /** @var string $log_ip */
 
- 
+
     // POST or GET Variables
     $user_group 										= $astDB->escape(($_REQUEST['user_group'] ?? ''));
     $group_name 										= $astDB->escape(($_REQUEST['group_name'] ?? ''));
@@ -47,7 +47,7 @@
     $shift_enforcement 									= strtoupper((string) $astDB->escape(($_REQUEST['shift_enforcement'] ?? '')));
 
     // Defaul Values
-    $defFTL 											= [ "Y", "N", "ADMIN_EXEMPT" ];	
+    $defFTL 											= [ "Y", "N", "ADMIN_EXEMPT" ];
     $defSE 												= [ "OFF", "START", "ALL" ];
 
 	// Error Checking
@@ -66,7 +66,7 @@
 	} elseif (empty($user_group) || is_null($user_group)) {
 		$apiresults 									= [
 			"result" 										=> "Error: User Group ID Not Defined."
-		]; 
+		];
 	} elseif (preg_match('/[\'^£$%&*()}{@#~?><>,|=_+¬-]/', (string) $user_group)){
         $apiresults 									= [
 			"result" 										=> "Error: Special characters found in user_group"
@@ -93,15 +93,15 @@
 			->where("user", $goUser)
 			->where("pass_hash", $goPass)
 			->getOne("vicidial_users", "user,user_level");
-		
+
 		$goapiaccess									= $astDB->getRowCount();
 		$userlevel										= $fresults["user_level"];
-		
-		if ($goapiaccess > 0 && $userlevel > 7) {	
+
+		if ($goapiaccess > 0 && $userlevel > 7) {
 			// set tenant value to 1 if tenant - saves on calling the checkIfTenantf function
 			// every time we need to filter out requests
 			$tenant										=  (checkIfTenant($log_group, $goDB)) ? 1 : 0;
-			
+
 			if ($tenant) {
 				$astDB->where("user_group", $log_group);
 			} else {
@@ -109,33 +109,33 @@
 					if ($userlevel > 8) {
 						$astDB->where("user_group", $log_group);
 					}
-				}	
-			}	
+				}
+			}
 
 			$astDB->where("user_group", $user_group);
 			$query 										= $astDB->getOne("vicidial_user_groups");
-        
-			if ($astDB->count > 0) {		
+
+			if ($astDB->count > 0) {
 				//user_group, group_name, group_level, forced_timeclock_login, shift_enforcement
 				if (is_null($allowed_usergroups) || empty($allowed_usergroups)) {
 					$allowed_usergroups 				= $query["user_group"];
 				}
-				
+
 				if (is_null($group_name)) {
-					$group_name 						= $query["group_name"]; 
+					$group_name 						= $query["group_name"];
 				}
-				
+
 				if (is_null($forced_timeclock_login)) {
 					$forced_timeclock_login 			= $query["forced_timeclock_login"];
 				}
-				
+
 				if (is_null($shift_enforcement)) {
 					$shift_enforcement 					= $query["shift_enforcement"];
 				}
-				
+
 				if (is_null($allowed_campaigns)) {
 					$allowed_campaigns 					= $query["allowed_campaigns"];
-				}           
+				}
 
 				$data 									= [
 					"group_name" 							=> $group_name,
@@ -148,18 +148,24 @@
 				$astDB->where("user_group", $user_group);
 				$q_update								= $astDB->update("vicidial_user_groups", $data);
 				$log_id 								= log_action($goDB, 'MODIFY', $log_user, $log_ip, "Modified User Group: $user_group", $log_group, $astDB->getLastQuery());
-				
+
 				$goDB->where("user_group", $user_group);
-				$querygo 								= $goDB->getOne("user_access_group");           
-				
+				$querygo 								= $goDB->getOne("user_access_group");
+
 				if ($goDB->count > 0) {
 					if (is_null($group_level)) {
 						$group_level 					= $querygo["group_level"];
 					}
-					
+
 					if (is_null($permissions) || $user_group == "ADMIN" || $user_group == "AGENTS") {
 						$permissions 					= $querygo["permissions"];
-					} 
+					} elseif (($_REQUEST['preserve_unsubmitted_permissions'] ?? '') === 'Y') {
+						$existingPermissions = json_decode((string) $querygo['permissions'], true);
+						$submittedPermissions = json_decode((string) $permissions, true);
+						if (is_array($existingPermissions) && is_array($submittedPermissions)) {
+							$permissions = json_encode(array_replace($existingPermissions, $submittedPermissions));
+						}
+					}
 
 					$datago 							= [
 						"group_level" 						=> $group_level,
@@ -167,17 +173,17 @@
 					];
 
 					$goDB->where("user_group", $user_group);
-					$qgo_update							= $goDB->update("user_access_group", $datago); 
+					$qgo_update							= $goDB->update("user_access_group", $datago);
 					$log_id 							= log_action($goDB, 'MODIFY', $log_user, $log_ip, "Modified User Group: $user_group", $log_group, $goDB->getLastQuery());
 				}
-				
+
 				if (!$q_update) {
 					$apiresults 						= [
 						"result" 							=> "Error: Failed Update, Check your details"
 					];
 				} else {
 					$apiresults 						= [
-						"result" 							=> "success", 
+						"result" 							=> "success",
 						"data" 								=> $q_update
 					];
 				}
@@ -189,10 +195,10 @@
 		} else {
 			$err_msg 									= error_handle("10001");
 			$apiresults 								= [
-				"code" 										=> "10001", 
+				"code" 										=> "10001",
 				"result" 									=> $err_msg
-			];		
+			];
 		}
 	}
-	
+
 ?>

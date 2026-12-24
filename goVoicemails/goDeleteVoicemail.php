@@ -22,7 +22,13 @@
  *  along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */
 
+	if (realpath($_SERVER['SCRIPT_FILENAME'] ?? '') === __FILE__) {
+		http_response_code(403);
+		exit;
+	}
 	include_once (__DIR__ . "/goAPI.php");
+	require_once __DIR__ . '/voicemailAuthorization.php';
+	$voicemailGroup = voicemailAuthorizedGroup($astDB ?? null, $goDB ?? null, $goUser ?? null, $check_result ?? null, 'voicemail_delete');
 
 /** @var MySQLiDB $astDB */
 /** @var MySQLiDB $goDB */
@@ -37,37 +43,38 @@
 /** @var string|false $log_group */
 /** @var string $log_ip */
 
- 
+
 	### POST or GET Variables
 	$voicemail_id 						= $astDB->escape(($_REQUEST['voicemail_id'] ?? ''));
 
-	### ERROR CHECKING 					
-	if (!isset($session_user) || is_null($session_user)){
-		$apiresults 					= [
-			"result" 						=> "Error: Session User Not Defined."
-		];
+	### ERROR CHECKING
+	if ($voicemailGroup === false || $voicemailGroup === '---ALL---'){
+		$apiresults = ["result" => "Error: Permission denied."];
 	} elseif ($voicemail_id == null) {
 		$apiresults 					= [
 			"result" 						=> "Error: Set a value for Voicemail ID."
 		];
-	} else {		
-		if (checkIfTenant($log_group, $goDB)) {
-			$astDB->where("user_group", $log_group);
-			$astDB->orWhere("user_group", "---ALL---");
+	} else {
+		if ($voicemailGroup !== null) {
+			$astDB->where('user_group', $voicemailGroup);
 		}
-		
 		// check voicemail ID if valid
 		$astDB->where('voicemail_id', $voicemail_id);
 		$astDB->getOne('vicidial_voicemail');
 
 		if ($astDB->count > 0) {
+			if ($voicemailGroup !== null) {
+				$astDB->where('user_group', $voicemailGroup);
+			}
 			$astDB->where('voicemail_id', $voicemail_id);
-			$astDB->delete('vicidial_voicemail');			
+			$deleted = $astDB->delete('vicidial_voicemail');
 
-			$log_id 					= log_action($goDB, 'DELETE', $log_user, $log_ip, "Deleted Voicemail ID: $voicemail_id", $log_group, $astDB->getLastQuery());			
-			$apiresults 				= [
-				"result" 					=> "success"
-			];
+			if ($deleted && $astDB->count > 0) {
+				$log_id = log_action($goDB, 'DELETE', $goUser, $_SERVER['REMOTE_ADDR'] ?? '', "Deleted Voicemail ID: $voicemail_id", $voicemailGroup ?? 'ADMIN');
+				$apiresults = ["result" => "success"];
+			} else {
+				$apiresults = ["result" => "Error: Delete failed."];
+			}
 		} else {
 			$apiresults 				= [
 				"result" 					=> "Error: Voicemail doesn't exist."

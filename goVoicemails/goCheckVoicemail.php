@@ -21,10 +21,22 @@
  *  along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */
 
+if (realpath($_SERVER['SCRIPT_FILENAME'] ?? '') === __FILE__) {
+    http_response_code(403);
+    exit;
+}
+include_once (__DIR__ . "/goAPI.php");
+require_once __DIR__ . '/voicemailAuthorization.php';
+$voicemailGroup = voicemailAuthorizedGroup($astDB ?? null, $goDB ?? null, $goUser ?? null, $check_result ?? null, 'voicemail_read');
+if ($voicemailGroup === false) {
+    $apiresults = ['result' => 'Error: Permission denied.'];
+    return;
+}
+
 ### POST or GET Variables
 $voicemail_id = $astDB->escape(($_REQUEST['voicemail_id'] ?? ''));
 
-//$queryCheck = "SELECT voicemail_id from vicidial_voicemail where voicemail_id='".$voicemail_id."';";
+voicemailScope($astDB, $voicemailGroup);
 $astDB->where('voicemail_id', $voicemail_id);
 $sqlCheck = $astDB->get('vicidial_voicemail');
 $countCheck = $astDB->getRowCount();

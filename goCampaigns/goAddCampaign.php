@@ -579,7 +579,8 @@
 								];
 
 								$astDB->insert( 'vicidial_voicemail', $data_vv );
-								$log_id 							= log_action( $goDB, 'ADD', $log_user, $log_ip, "Added a New Inbound Campaign: $campaign_id", $log_group, $astDB->getLastQuery() );
+								// Issue #10046: avoid logging the voicemail PIN (Muhammad Subhan).
+								$log_id 							= log_action( $goDB, 'ADD', $log_user, $log_ip, "Added a New Inbound Campaign: $campaign_id", $log_group );
 
 								$data_vociemail 					= [
 									'did_pattern'						=> $did_pattern,
@@ -933,7 +934,8 @@
 											];
 
 											$astDB->insert('vicidial_voicemail', $data_vv);
-											$log_id 							= log_action($goDB, 'ADD', $log_user, $log_ip, "Added a New Blended Campaign: $campaign_id", $log_group, $astDB->getLastQuery());
+											// Issue #10046: avoid logging the voicemail PIN (Muhammad Subhan).
+											$log_id 							= log_action($goDB, 'ADD', $log_user, $log_ip, "Added a New Blended Campaign: $campaign_id", $log_group);
 
 											$data_vociemail 					= [
 												'did_pattern'						=> $did_pattern,

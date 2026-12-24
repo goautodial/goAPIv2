@@ -22,7 +22,13 @@
  *  along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */
 
+	if (realpath($_SERVER['SCRIPT_FILENAME'] ?? '') === __FILE__) {
+		http_response_code(403);
+		exit;
+	}
 	include_once (__DIR__ . "/goAPI.php");
+	require_once __DIR__ . '/voicemailAuthorization.php';
+	$voicemailGroup = voicemailAuthorizedGroup($astDB, $goDB, $goUser ?? null, $check_result ?? null, 'voicemail_read');
 
 /** @var MySQLiDB $astDB */
 /** @var MySQLiDB $goDB */
@@ -37,20 +43,20 @@
 /** @var string|false $log_group */
 /** @var string $log_ip */
 
-		
+
 	### POST or GET Variables
 	$voicemail_id 						= $astDB->escape(($_REQUEST["voicemail_id"] ?? ''));
 	$active								= $astDB->escape(($_REQUEST['active'] ?? ''));
-   
+
 	### Default values
     $defActive 							= [
 		"Y",
 		"N"
-	];  
+	];
 
-	if (!isset($session_user) || is_null($session_user)){
+	if ($voicemailGroup === false){
 		$apiresults 					= [
-			"result" 						=> "Error: Session User Not Defined."
+			"result" 						=> "Error: Permission denied."
 		];
 	} elseif ($voicemail_id == null || strlen((string) $voicemail_id) < 3) {
 		$apiresults 					= [
@@ -61,17 +67,15 @@
 			"result" 						=> "Error: Default value for active is Y or N only."
 		];
 	} else {
-		if (checkIfTenant($log_group, $goDB)) {
-			$astDB->where("user_group", $log_group);
-			$astDB->orWhere("user_group", "---ALL---");
-		}
+		voicemailScope($astDB, $voicemailGroup);
 
 		$astDB->where("voicemail_id", $voicemail_id);
 		$astDB->orderBy("voicemail_id", "desc");
 		$rsltv 							= $astDB->getOne("vicidial_voicemail");
 		//$log_id 						= log_action($goDB, "VIEW", $log_user, $log_ip, "Viewed voicemail ID: $carrier_id", $astDB->getLastQuery());
-		
-		if ($astDB->count > 0) {						
+
+		if ($astDB->count > 0 && is_array($rsltv)) {
+			unset($rsltv['pass']);
 			$apiresults 				= [
 				"result" 					=> "success",
 				"data"						=> $rsltv
