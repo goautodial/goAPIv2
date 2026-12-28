@@ -184,7 +184,9 @@ if (isset($goAction) && $goAction != "") {
                 } else if (!preg_match("/goGetCallbackCount|goCheckIfLoggedIn|goGetScriptContents|goCheckConference|goGetLoginInfo|goGetAllowedCampaigns|goLogoutUser|goManualDialLookCall|goClearAPIField|goGetLabels|goXFERSendRedirect|goGetAgentsLoggedIn|goGetContactList|goGetCustomerInfo|goUpdateCustomer|goAgentStats/", (string) $goAction) && (!isset($campaign) || $campaign == '')) {
                     $APIResult = [ "result" => "error", "message" => "Please select a campaign" ];
                 } else {
+                    $agentDispatcherAuthorized = true;
                     include("{$goAction}.php");
+                    unset($agentDispatcherAuthorized);
                 }
             } else {
                 $APIResult = [ "result" => "error", "message" => "User '$goUser' is NOT allowed to access GOagent API" ];

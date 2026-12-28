@@ -21,52 +21,87 @@
  *  along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */
 
-	$seats_param = $astDB->escape(($_REQUEST["seats"] ?? ''));
-	
-	if(!empty($seats_param) && $seats_param > 0) {
-		$seats = $seats_param;
-	} else {
-		$seats = 0;
-	}
+// Security issue reported by Muhammad Subhan.
+if (isset($_SERVER['SCRIPT_FILENAME']) && realpath($_SERVER['SCRIPT_FILENAME']) === __FILE__) {
+    http_response_code(403);
+    exit;
+}
 
-	//$query = "SELECT * FROM settings WHERE setting = 'GO_licensed_seats' LIMIT 1;";
-	$goDB->where('setting', 'GO_licensed_seats');
-	$rsltv = $goDB->getOne('settings');
-	$exist = $goDB->getRowCount();
+if (($check_result ?? 0) !== 1 || !isset($astDB, $goDB) ||
+    !is_string($goUser ?? null) || $goUser === '') {
+    $apiresults = ['result' => 'error', 'msg' => 'Authentication required.'];
+    return;
+}
+if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') {
+    $apiresults = ['result' => 'error', 'msg' => 'POST is required.'];
+    return;
+}
 
-	if($exist <= 0){
-		//$create_default_query = "INSERT INTO settings (setting, context, value) VALUES('GO_licensed_seats', 'module_licensedSeats', '$seats');";
-		$insertData = [
-			'setting' => 'GO_licensed_seats',
-			'context' => 'module_licensedSeats',
-			'value' => $seats
-		];
-		$exec_create_default = $goDB->insert('settings', $insertData);
+try {
+    $actor = $astDB->where('user', $goUser)->getOne('vicidial_users', 'user,user_group,user_level,active');
+    if (!is_array($actor) || ($actor['user'] ?? null) !== $goUser ||
+        ($actor['user_group'] ?? null) !== 'ADMIN' || (string) ($actor['user_level'] ?? '') !== '9' ||
+        ($actor['active'] ?? null) !== 'Y') {
+        $apiresults = ['result' => 'error', 'msg' => 'Access denied.'];
+        return;
+    }
 
-		if($exec_create_default) {
-			if($seats > 0)
-				$msg_seats = $seats;
-			else
-				$msg_seats = "Unlimited";
-			
-			$apiresults = ["result" => "success", "msg" => "Created ( $msg_seats ) Default Licensed Seats."];
-		} else {
-			$apiresults = ["result" => "error", "msg" => "An error has occured, please contact the System Administrator to fix the issue.", "query" => mysqli_error($exec_create_default) ];
-		}
-	} else {
-		//$update_query = "UPDATE settings SET value = '$seats' WHERE setting = 'GO_licensed_seats';";
-		$goDB->where('setting', 'GO_licensed_seats');
-		$exec_update = $goDB->update('settings', ['value' => $seats]);
-		
-		if($goDB->getRowCount()){
-			if($seats > 0)
-				$msg_seats = $seats;
-			else
-				$msg_seats = "Unlimited";
+    $tenants = $goDB->where('tenant_id', $actor['user_group'])->get('go_multi_tenant', 1, 'tenant_id');
+    if (!is_array($tenants) || count($tenants) !== 0 || $goDB->getLastError() !== '') {
+        $apiresults = ['result' => 'error', 'msg' => 'Unable to authorize global administrator.'];
+        return;
+    }
 
-			$apiresults = ["result" => "success", "msg" => "Updated ( $msg_seats ) Licensed Seats."];
-		} else {
-			$apiresults = ["result" => "error", "msg" => "An error has occured, please contact the System Administrator to fix the issue.", "query" => mysqli_error($exec_update) ];
-		}
-	}
+    $input = $_POST['seats'] ?? null;
+    if (!is_string($input) || !preg_match('/\A(?:0|[1-9][0-9]*)\z/', $input) ||
+        filter_var($input, FILTER_VALIDATE_INT, ['options' => ['min_range' => 0]]) === false) {
+        $apiresults = ['result' => 'error', 'msg' => 'Seats must be a nonnegative integer.'];
+        return;
+    }
+    $seats = (int) $input;
+    if ($seats === 0 && ($_POST['confirm_unlimited'] ?? null) !== '1') {
+        $apiresults = ['result' => 'error', 'msg' => 'Setting unlimited seats requires confirm_unlimited=1.'];
+        return;
+    }
+
+    $existing = $goDB->where('setting', 'GO_licensed_seats')->getOne('settings', 'value');
+    if (!is_array($existing) && $goDB->getLastError() !== '') {
+        $apiresults = ['result' => 'error', 'msg' => 'Could not read licensed seats.'];
+        return;
+    }
+    $created = !is_array($existing);
+    if ($created) {
+        $saved = $goDB->insert('settings', [
+            'setting' => 'GO_licensed_seats',
+            'context' => 'module_licensedSeats',
+            'value' => $seats
+        ]);
+    } else {
+        $saved = $goDB->where('setting', 'GO_licensed_seats')->update('settings', ['value' => $seats]);
+    }
+    if (!$saved) {
+        $apiresults = ['result' => 'error', 'msg' => 'Could not save licensed seats.'];
+        return;
+    }
+
+    $display = $seats === 0 ? 'Unlimited' : (string) $seats;
+    $audit = $goDB->insert('go_action_logs', [
+        'user' => $actor['user'],
+        'user_group' => $actor['user_group'],
+        'ip_address' => $_SERVER['REMOTE_ADDR'] ?? '',
+        'event_date' => date('Y-m-d H:i:s'),
+        'action' => 'UPDATE',
+        'details' => 'Licensed seats set to ' . $display,
+        'db_query' => ''
+    ]);
+    if (!$audit) {
+        $apiresults = ['result' => 'error', 'msg' => 'Licensed seats were saved, but the audit log could not be written.'];
+        return;
+    }
+    $apiresults = ['result' => 'success', 'msg' => ($created ? 'Created' : 'Updated') . " ( $display ) Licensed Seats."];
+} catch (Throwable $e) {
+    $apiresults = ['result' => 'error', 'msg' => isset($saved) && $saved ?
+        'Licensed seats were saved, but the audit log could not be written.' :
+        'Could not process licensed seats.'];
+}
 ?>

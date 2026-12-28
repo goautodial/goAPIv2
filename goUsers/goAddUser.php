@@ -54,7 +54,7 @@
 	$active 	= $astDB->escape(strtoupper(($_REQUEST['active'] ?? '')));
 	$email 		= $astDB->escape(($_REQUEST['email'] ?? ''));
 	$avatar 	= (isset($_REQUEST['avatar']) ? $astDB->escape($_REQUEST['avatar']) : NULL);
-	$seats 		= (isset($_REQUEST['seats']) ? $astDB->escape($_REQUEST['seats']) : 1);
+	$seats 		= $_REQUEST['seats'] ?? 1;
 	$server_ip 	= (isset($_REQUEST['server_ip']) ? $astDB->escape($_REQUEST['server_ip']) : NULL);
 	$defActive 	= ["Y", "N"];
 
@@ -68,6 +68,8 @@
 			"result" 										=> "Error: goAPI Password Not Defined."
 		];
 
+	} elseif ((!is_string($seats) && !is_int($seats)) || !preg_match('/^[1-9][0-9]*$/D', (string) $seats) || filter_var($seats, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]) === false) {
+		$apiresults = ["code" => "41006", "result" => error_handle("41006", "seats")];
 	} elseif (preg_match('/[\'^£$%&*()}{@#~?><>,|=_+¬-]/', (string) $orig_user)) {
 		$err_msg 										= error_handle("41004", "user");
 		$apiresults 									= [
@@ -167,7 +169,11 @@
 				$error_count 							= 0;
 				$checker 								= 0;
 
-				if ($num_users <= $licensedSeats || $licensedSeats == "0") {
+				// Muhammad Subhan: check the entire requested batch against the user limit.
+				$seatLimit = filter_var($licensedSeats, FILTER_VALIDATE_INT, ['options' => ['min_range' => 0]]);
+				$userCount = filter_var($num_users, FILTER_VALIDATE_INT, ['options' => ['min_range' => 0]]);
+				if ($seatLimit !== false && $userCount !== false &&
+					($seatLimit === 0 || ($userCount <= $seatLimit && (int) $seats <= $seatLimit - $userCount))) {
 					$rpasshash 							= $astDB->getOne("system_settings");
 
 					$pass_hash_enabled 					= $rpasshash['pass_hash_enabled'];

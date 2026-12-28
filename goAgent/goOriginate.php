@@ -20,16 +20,56 @@
  *  along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */
 
+// Security report credited to Muhammad Subhan.
+if (empty($agentDispatcherAuthorized) || ($auth ?? 0) !== 1 || empty($allowedAPIAccess) || !isset($goUser) || !is_string($goUser) || $goUser === '' || (isset($_SERVER['SCRIPT_FILENAME']) && realpath($_SERVER['SCRIPT_FILENAME']) === __FILE__)) {
+    http_response_code(403);
+    $APIResult = [ "result" => "error", "message" => "Authentication required" ];
+    return;
+}
+
+// Check raw values before database escaping can conceal control characters.
+foreach (['goServerIP', 'goChannel', 'goQueryCID', 'goOutboundCID', 'goExten', 'goExtContext', 'goExtPriority', 'goAccount', 'goCallVariables'] as $field) {
+    $value = $_GET[$field] ?? $_POST[$field] ?? null;
+    if ($value !== null && (!is_string($value) || preg_match('/[\x00-\x1F\x7F]/', $value))) {
+        $APIResult = [ "result" => "error", "message" => "Invalid originate command field: $field" ];
+        return;
+    }
+}
+
 $is_logged_in = check_agent_login($astDB, $goUser);
-
 $agent = get_settings('user', $astDB, $goUser);
-$system_settings = get_settings('system', $astDB);
-$phone_settings = get_settings('phone', $astDB, $agent->phone_login, $agent->phone_pass);
+$session_name = $_GET['goSessionName'] ?? $_POST['goSessionName'] ?? null;
+$requested_server = $_GET['goServerIP'] ?? $_POST['goServerIP'] ?? null;
+$requested_campaign = $_GET['goCampaign'] ?? $_POST['goCampaign'] ?? null;
 
-if (isset($_GET['goSessionName'])) { $session_name = $astDB->escape($_GET['goSessionName']); }
-    else if (isset($_POST['goSessionName'])) { $session_name = $astDB->escape($_POST['goSessionName']); }
-if (isset($_GET['goServerIP'])) { $server_ip = $astDB->escape($_GET['goServerIP']); }
-    else if (isset($_POST['goServerIP'])) { $server_ip = $astDB->escape($_POST['goServerIP']); }
+// Bind the dispatcher identity to the current session and live agent before writes.
+$authorized = false;
+if ($is_logged_in && ($agent->user ?? null) === $goUser
+    && is_string($session_name) && $session_name !== ''
+    && is_string($requested_server) && $requested_server !== ''
+    && is_string($requested_campaign) && $requested_campaign !== '') {
+    $astDB->where('user', $goUser);
+    $astDB->where('session_name', $session_name);
+    $sessions = $astDB->get('vicidial_session_data', 2, 'server_ip,conf_exten');
+    if (is_array($sessions) && count($sessions) === 1
+        && !empty($sessions[0]['server_ip']) && !empty($sessions[0]['conf_exten'])
+        && $requested_server === $sessions[0]['server_ip']) {
+        $astDB->where('user', $goUser);
+        $astDB->where('server_ip', $sessions[0]['server_ip']);
+        $agents = $astDB->get('vicidial_live_agents', 2, 'server_ip,conf_exten,campaign_id');
+        if (is_array($agents) && count($agents) === 1
+            && (string) ($agents[0]['conf_exten'] ?? '') === (string) $sessions[0]['conf_exten']
+            && !empty($agents[0]['campaign_id']) && $requested_campaign === $agents[0]['campaign_id']) {
+            $server_ip = $sessions[0]['server_ip'];
+            $campaign = $agents[0]['campaign_id'];
+            $authorized = true;
+        }
+    }
+}
+if (!$authorized) {
+    $APIResult = [ "result" => "error", "message" => "Originate request not authorized." ];
+    return;
+}
 if (isset($_GET['goChannel'])) { $channel = $astDB->escape($_GET['goChannel']); }
     else if (isset($_POST['goChannel'])) { $channel = $astDB->escape($_POST['goChannel']); }
 if (isset($_GET['goQueryCID'])) { $queryCID = $astDB->escape($_GET['goQueryCID']); }
@@ -116,6 +156,10 @@ if ($is_logged_in) {
                 'cmd_line_k' => ''
             ];
             $rslt = $astDB->insert('vicidial_manager', $insertData);
+            if (!$rslt) {
+                $APIResult = [ "result" => "error", "message" => "Originate command not inserted." ];
+                return;
+            }
 
             $APIResult = [ "result" => "success", "message" => "Originate command sent for Exten $exten Channel $channel on $server_ip.", "account" => $account, "variable" => $variable ];
 
