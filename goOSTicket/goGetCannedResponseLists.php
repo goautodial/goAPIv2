@@ -1,4 +1,11 @@
 <?php
+// Security issue reported by Muhammad: no trusted osTicket identity or scope mapping exists.
+if (isset($_SERVER["SCRIPT_FILENAME"]) && realpath($_SERVER["SCRIPT_FILENAME"]) === __FILE__) {
+    http_response_code(403);
+    exit("Direct access denied");
+}
+$apiresults = ["result" => "error", "message" => "osTicket read access denied."];
+return;
  /**
  * @file 		goGetCannedResponseLists.php
  * @brief 		API for Getting Canned Response OS Ticket

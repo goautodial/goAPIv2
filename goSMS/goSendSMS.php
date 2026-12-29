@@ -1,81 +1,108 @@
 <?php
-   ##################################################
-   ### Name: goSendSMS.php                        ###
-   ### Description: API to send sms 	          ###
-   ### Version: 0.9                               ###
-   ### Copyright: GOAutoDial Ltd. (c) 2011-2015   ###
-   ### Written by: Noel Umandap     			  ###
-   ### License: AGPLv2                            ###
-   ##################################################
-    //ini_set('display_errors', 'on');
-    //error_reporting(E_ALL);
+/**
+ * Send SMS through the API dispatcher.
+ * Security issue #10034 reported by Muhammad Subhan: https://goautodial.org/issues/10034
+ */
 
-	$datenow = date('Y-m-d H:i:s');
+$apiresults = ['result' => 'error', 'error_message' => 'SMS request failed'];
 
-	$user_id = ($_REQUEST['user_id'] ?? '');
-	$log_user = ($_REQUEST['log_user'] ?? '');
-	$log_group = ($_REQUEST['log_group'] ?? '');
+// The dispatcher authenticates $goUser before including this handler.
+if (empty($_SERVER['SCRIPT_FILENAME']) ||
+    realpath($_SERVER['SCRIPT_FILENAME']) !== realpath(__DIR__ . '/goAPI.php') ||
+    ($smsDispatcherAuthenticated ?? false) !== true ||
+    ($check_result ?? 0) !== 1 || !isset($astDB, $goDB) ||
+    !isset($goUser) || !is_string($goUser) || $goUser === '') {
+    http_response_code(403);
+    return;
+}
+if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') {
+    http_response_code(405);
+    header('Allow: POST');
+    return;
+}
 
-	$arr_post_body = [
-        "message_type" 	=> "SEND",
-        "mobile_number" => mysqli_real_escape_string($link, ($_REQUEST['phone_number'] ?? '')),
-        "shortcode" 	=> "29290462886",
-        "message_id" 	=> gen_random(),
-        "message" 		=> mysqli_real_escape_string($link, urlencode(($_REQUEST['message'] ?? ''))),
-        "client_id" 	=> "fdd645b7328431d8f21a6301de52b42fe4b06514f47fcaae0e70790e3fb8cd8d",
-        "secret_key" 	=> "649dc271effa414ebfa2c3d473024cf4362f994b1d42c1a4b92d088f8a4c1bec"
+try {
+    $account = $astDB->where('user', $goUser)
+        ->where('active', 'Y')
+        ->where('vdc_agent_api_access', '1')
+        ->getOne('vicidial_users', 'user_id,user,api_allowed_functions');
+    if (!is_array($account) || !isset($account['user_id'], $account['user'], $account['api_allowed_functions']) ||
+        (string) $account['user_id'] === '' || (string) $account['user_id'] === '0' ||
+        $account['user'] !== $goUser || !is_string($account['api_allowed_functions']) ||
+        !in_array('goSendSMS', preg_split('/\s+/', trim($account['api_allowed_functions'])), true)) {
+        http_response_code(403);
+        return;
+    }
+
+    $shortcode = getenv('GO_SMS_SHORTCODE');
+    $clientId = getenv('GO_SMS_CLIENT_ID');
+    $secret = getenv('GO_SMS_SECRET_KEY');
+    $phone = $_POST['phone_number'] ?? null;
+    $message = $_POST['message'] ?? null;
+    if (!is_string($shortcode) || !preg_match('/\A[0-9]{1,20}\z/', $shortcode) ||
+        !is_string($clientId) || trim($clientId) === '' || !is_string($secret) || trim($secret) === '') {
+        http_response_code(503);
+        return;
+    }
+    if (!is_string($phone) || !preg_match('/\A\+?[0-9]{1,15}\z/', $phone) ||
+        !is_string($message) || trim($message) === '' || strlen($message) > 1600 ||
+        !preg_match('//u', $message) || preg_match('/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/', $message)) {
+        http_response_code(400);
+        return;
+    }
+
+    $messageId = '';
+    for ($i = 0; $i < 32; $i++) {
+        $messageId .= random_int(0, 9);
+    }
+    $body = [
+        'message_type' => 'SEND',
+        'mobile_number' => $phone,
+        'shortcode' => $shortcode,
+        'message_id' => $messageId,
+        'message' => $message,
+        'client_id' => $clientId,
+        'secret_key' => $secret,
     ];
-
-    $query_string = "";
-    foreach($arr_post_body as $key => $frow)
-    {
-        $query_string .= '&'.$key.'='.$frow;
+    $ch = curl_init('https://post.chikka.com/smsapi/request');
+    if ($ch === false) {
+        http_response_code(502);
+        return;
     }
-
-    $URL = "https://post.chikka.com/smsapi/request";
-
-    $ch = curl_init();
-    curl_setopt($ch, CURLOPT_URL, $URL);
-    curl_setopt($ch, CURLOPT_POST, (is_countable($arr_post_body) ? count($arr_post_body) : 0));
-    curl_setopt($ch, CURLOPT_POSTFIELDS, $query_string);
-    curl_setopt($ch, CURLOPT_RETURNTRANSFER, TRUE);
+    curl_setopt_array($ch, [
+        CURLOPT_POST => true,
+        CURLOPT_POSTFIELDS => http_build_query($body, '', '&', PHP_QUERY_RFC3986),
+        CURLOPT_RETURNTRANSFER => true,
+        CURLOPT_CONNECTTIMEOUT => 10,
+        CURLOPT_TIMEOUT => 30,
+    ]);
     $response = curl_exec($ch);
-    $curlError = curl_error($ch);
-
-    if(strpos($response, '200') && strpos($response, 'ACCEPTED')){
-        $data_insert = [
-            'message_type'  => $arr_post_body["message_type"], 
-            'mobile_number' => $arr_post_body["mobile_number"], 
-            'shortcode'     => $arr_post_body["shortcode"], 
-            'message_id'    => $arr_post_body["message_id"], 
-            'message'       => $arr_post_body["message"], 
-            'client_id'     => $arr_post_body["client_id"], 
-            'secret_key'    => $arr_post_body["secret_key"], 
-            'created'       => $datenow, 
-            'status'        => 1, 
-            'is_deleted'    => 0, 
-            'user_id'       => $user_id
-        ];
-        $queryGoSMS = $goDB->insert('go_sms', $data_insert);
-
-    	if($queryGoSMS) {
-    		$apiresults = ["result" => "success"];
-    	}else{
-    		$apiresults = ["result" => "error"];
-    	}
-    }else{
-    	$apiresults = ["result" => "error", "error_message" => $response];
+    $status = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+    curl_close($ch);
+    if ($response === false || $status < 200 || $status >= 300 ||
+        !preg_match('/\b200\b/', $response) || !preg_match('/\bACCEPTED\b/', $response)) {
+        http_response_code(502);
+        return;
     }
-	
 
-	function gen_random($length=32){
-		$final_rand='';
-		for($i=0;$i< $length;$i++){
-		    $final_rand .= random_int(0,9);
-
-		}
-
-		return $final_rand;
-	}
-
-?>
+    $inserted = $goDB->insert('go_sms', [
+        'message_type' => 'SEND',
+        'mobile_number' => $phone,
+        'shortcode' => $shortcode,
+        'message_id' => $messageId,
+        'message' => urlencode($message),
+        'created' => date('Y-m-d H:i:s'),
+        'status' => 1,
+        'is_deleted' => 0,
+        'user_id' => $account['user_id'],
+    ]);
+    if (!$inserted) {
+        // The provider accepted the message; a retry could send it twice.
+        $apiresults['error_message'] = 'SMS accepted but could not be recorded';
+        http_response_code(500);
+        return;
+    }
+    $apiresults = ['result' => 'success'];
+} catch (Throwable $e) {
+    http_response_code(500);
+}

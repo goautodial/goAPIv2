@@ -1,86 +1,90 @@
 <?php
-   declare(strict_types=1);
+declare(strict_types=1);
 
-    ##################################################
-   ### Name: goSendSMS.php                        ###
-   ### Description: API to send sms 	          ###
-   ### Version: 0.9                               ###
-   ### Copyright: GOAutoDial Ltd. (c) 2011-2015   ###
-   ### Written by: Noel Umandap     			  ###
-   ### License: AGPLv2                            ###
-   ##################################################
-    
-	include_once(__DIR__ . "/../goFunctions.php");
+/*
+ * Inbound SMS reply handler. Security issue #10034 reported by Muhammad Subhan: https://goautodial.org/issues/10034
+ * Chikka callback authentication is not specified in this repository. Enable
+ * the shared-token mode only when the provider or a trusted, authenticated
+ * gateway can deliver X-GoSMS-Callback-Token over HTTPS. This is a local
+ * integration contract, not a claim of Chikka signature support.
+ */
 
-	try
-    {
-        $message_type = ($_POST["message_type"] ?? '');
-    }
-    catch (Exception)
-    {
-        echo "Error 1";
-        exit(0);
-    }
+header('Content-Type: text/plain; charset=utf-8');
+header('Cache-Control: no-store');
+ini_set('display_errors', '0');
 
-    if (strtoupper((string) $message_type) === "INCOMING"){
-        try
-        {
-            $message = ($_POST["message"] ?? '');
-            $mobile_number = ($_POST["mobile_number"] ?? '');
-            $shortcode = ($_POST["shortcode"] ?? '');
-            $timestamp = ($_POST["timestamp"] ?? '');
-            $request_id = ($_POST["request_id"] ?? '');
+function smsResponse(int $status, string $message): void
+{
+    http_response_code($status);
+    echo $message;
+    exit;
+}
 
-            // echo "Accepted";
-            // send reply
-            $message = "We have received your text message. This is a reply message from GoAutoDial Inc.";
-            $arr_post_body = [
-		        "message_type" 	=> "REPLY",
-		        "mobile_number" => $mobile_number,
-		        "shortcode" 	=> "29290462886",
-		        "request_id" 	=> $request_id,
-		        "message_id" 	=> gen_random(),
-		        "message" 		=> $message,
-		        "client_id" 	=> "fdd645b7328431d8f21a6301de52b42fe4b06514f47fcaae0e70790e3fb8cd8d",
-		        "secret_key" 	=> "649dc271effa414ebfa2c3d473024cf4362f994b1d42c1a4b92d088f8a4c1bec"
-		    ];
+if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') {
+    smsResponse(405, 'Method not allowed');
+}
 
-		    $query_string = "";
-		    foreach($arr_post_body as $key => $frow)
-		    {
-		        $query_string .= '&'.$key.'='.$frow;
-		    }
+$token = getenv('GO_SMS_CALLBACK_TOKEN');
+$providedToken = $_SERVER['HTTP_X_GOSMS_CALLBACK_TOKEN'] ?? '';
+if (getenv('GO_SMS_CALLBACK_TOKEN_ENABLED') !== '1' || !is_string($token)
+    || strlen($token) < 32 || !is_string($providedToken)
+    || !hash_equals($token, $providedToken)) {
+    smsResponse(403, 'Forbidden');
+}
 
-		    $URL = "https://post.chikka.com/smsapi/request";
+$clientId = getenv('GO_SMS_CLIENT_ID');
+$secretKey = getenv('GO_SMS_SECRET_KEY');
+$shortcode = getenv('GO_SMS_SHORTCODE');
+if (!is_string($clientId) || trim($clientId) === '' || !is_string($secretKey)
+    || trim($secretKey) === '' || !is_string($shortcode)
+    || !preg_match('/\A[0-9]{1,20}\z/', $shortcode)) {
+    smsResponse(503, 'Service unavailable');
+}
 
-		    $ch = curl_init();
-		    curl_setopt($ch, CURLOPT_URL, $URL);
-		    curl_setopt($ch, CURLOPT_POST, (is_countable($arr_post_body) ? count($arr_post_body) : 0));
-		    curl_setopt($ch, CURLOPT_POSTFIELDS, $query_string);
-		    curl_setopt($ch, CURLOPT_RETURNTRANSFER, TRUE);
-		    $response = curl_exec($ch);
-		    $curlError = curl_error($ch);
+$type = $_POST['message_type'] ?? null;
+$mobile = $_POST['mobile_number'] ?? null;
+$requestId = $_POST['request_id'] ?? null;
+if (!is_string($type) || strtoupper($type) !== 'INCOMING'
+    || !is_string($mobile) || !preg_match('/\A\+?[0-9]{7,15}\z/', $mobile)
+    || !is_string($requestId) || $requestId === '' || strlen($requestId) > 128
+    || preg_match('/[\x00-\x1f\x7f]/', $requestId)) {
+    smsResponse(400, 'Invalid request');
+}
 
-            exit(0);
-        }
-        catch (Exception)
-        {
-            echo "Error 2";
-            exit(0);
-        }
-    }else{
-        echo "Error 3";
-        exit(0);
-    }
+$messageId = '';
+for ($i = 0; $i < 32; $i++) {
+    $messageId .= (string) random_int(0, 9);
+}
+$body = http_build_query([
+    'message_type' => 'REPLY',
+    'mobile_number' => $mobile,
+    'shortcode' => $shortcode,
+    'request_id' => $requestId,
+    'message_id' => $messageId,
+    'message' => 'We have received your text message. This is a reply message from GoAutoDial Inc.',
+    'client_id' => $clientId,
+    'secret_key' => $secretKey,
+], '', '&', PHP_QUERY_RFC3986);
 
-    function gen_random($length=32){
-		$final_rand='';
-		for($i=0;$i< $length;$i++){
-		    $final_rand .= random_int(0,9);
-
-		}
-
-		return $final_rand;
-	}
-
-?>
+if (!function_exists('curl_init')) {
+    smsResponse(503, 'Service unavailable');
+}
+$ch = curl_init('https://post.chikka.com/smsapi/request');
+if ($ch === false) {
+    smsResponse(502, 'Reply unavailable');
+}
+curl_setopt_array($ch, [
+    CURLOPT_POST => true,
+    CURLOPT_POSTFIELDS => $body,
+    CURLOPT_RETURNTRANSFER => true,
+    CURLOPT_CONNECTTIMEOUT => 5,
+    CURLOPT_TIMEOUT => 15,
+    CURLOPT_FOLLOWLOCATION => false,
+]);
+$response = curl_exec($ch);
+$status = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+curl_close($ch);
+if ($response === false || $status < 200 || $status >= 300) {
+    smsResponse(502, 'Reply unavailable');
+}
+smsResponse(200, 'Accepted');

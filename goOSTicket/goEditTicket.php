@@ -21,13 +21,17 @@
  *  along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */
 
+    // Security report by Muhammad Subhan: no trusted staff mapping and permissions are available.
+    $apiresults = ['result' => 'error', 'message' => 'osTicket mutations are disabled: authorization cannot be verified.'];
+    return;
+
     $goUser     = $ostDB->escape(($_REQUEST['goUser'] ?? ''));
     $ip_address = $ostDB->escape(($_REQUEST['hostname'] ?? ''));
     $threadID   = $ostDB->escape(($_REQUEST['thread_id'] ?? ''));
     $title      = $ostDB->escape(($_REQUEST['title'] ?? ''));
     $body       = $ostDB->escape(($_REQUEST['body'] ?? ''));
     $date       = date('Y-m-d H:i:s');
-    
+
     //update thread entry
     //$queryUpdateThreadEntry = "UPDATE vicidial_campaigns SET
     //                        title = '$title',
@@ -41,7 +45,7 @@
     ];
     $ostDB->where('thread_id', $threadID);
     $resultUpdateThreadEntry = $ostDB->update('vicidial_campaigns', $updateData, 1);
-    
+
     if($ostDB->getRowCount() > 0){
         $apiresults = ["result" => "success"];
     }else{

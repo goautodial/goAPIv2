@@ -21,6 +21,10 @@
  *  along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */
 
+    // Security report by Muhammad Subhan: no trusted staff mapping and permissions are available.
+    $apiresults = ['result' => 'error', 'message' => 'osTicket mutations are disabled: authorization cannot be verified.'];
+    return;
+
     $goUser     = $ostDB->escape(($_REQUEST['goUser'] ?? ''));
     $ip_address = $ostDB->escape(($_REQUEST['hostname'] ?? ''));
     $ticketID   = $ostDB->escape(($_REQUEST['ticket_id'] ?? ''));
@@ -32,7 +36,7 @@
     $status     = $ostDB->escape(($_REQUEST['status'] ?? ''));
     $date       = date('Y-m-d H:i:s');
     $resultsArray = [];
-    
+
     //insert thread entry
     //$queryInsertThreadEntry = "INSERT  INTO ost_thread_entry(
     //                                            thread_id,staff_id,user_id,type,
@@ -61,7 +65,7 @@
     if($resultInsertThreadEntry){
         //update thread table
         //$queryUpdateThread = "UPDATE ost_thread SET
-        //                    lastresponse = '$date',                  
+        //                    lastresponse = '$date',
         //                    lastmessage = '$date'
         //                WHERE object_id='$ticketID' AND id='$threadID' LIMIT 1;";
         $updateData = [
@@ -75,11 +79,11 @@
             $resultsArray[] = "ok";
         }else{
             $resultsArray[] = "error";
-        }                
+        }
     }else{
         $resultsArray[] = "error";
     }
-    
+
     if(in_array("error", (is_array($resultsArray) ? $resultsArray : []))){
         $apiresults = ["result" => "Error: Something went wrong."];
     }else{

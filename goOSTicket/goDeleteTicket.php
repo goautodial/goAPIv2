@@ -21,14 +21,18 @@
  *  along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */
 
+    // Security report by Muhammad Subhan: no trusted staff mapping and permissions are available.
+    $apiresults = ['result' => 'error', 'message' => 'osTicket mutations are disabled: authorization cannot be verified.'];
+    return;
+
     $ticketid = $ostDB->escape(($_REQUEST['ticket_id'] ?? ''));
-    
+
     if(!empty($ticketid)) {
         //delete from ticket table
         //$queryDeleteTicket = "DELETE FROM ost_ticket WHERE ticket_id='$ticketid';";
         $ostDB->where('ticket_id', $ticketid);
         $resultDeleteTicket = $ostDB->delete('ost_ticket');
-        
+
         //get thread id
         //$queryGetThread = "SELECT * FROM ost_thread WHERE object_id='$ticketid';";
         $ostDB->where('object_id', $ticketid);
@@ -36,19 +40,19 @@
         foreach ($resultThread as $thread) {
             $threadid = $thread['id'];
         }
-        
+
         if(!empty($threadid)) {
             //delete all thread from thread entry
             //$queryDeleteThreadEntry = "DELETE FROM ost_thread_entry WHERE thread_id='$threadid';";
             $ostDB->where('thread_id', $threadid);
             $resultDeleteThreadEntry = $ostDB->delete('ost_thread_entry');
-            
+
             //delete from thread
             //$queryDeleteThread= "DELETE FROM ost_thread WHERE id='$threadid';";
             $ostDB->where('id', $threadid);
             $resultDeleteThread = $ostDB->delete('ost_thread');
         }
-        
+
         $apiresults = ["result" => "success"];
     } else {
         $apiresults = ["result" => "Error: Ticket id not found."];
