@@ -116,8 +116,33 @@ $alter_custphone_override = '';
 $lastError = '';
 $custom_last_SQL = '';
 
+// Muhammad: https://goautodial.org/issues/10028
+$lead_authorized = false;
+if (($agentDispatcherAuthorized ?? false) === true && $is_logged_in && $user === $goUser
+    && is_object($agent) && !empty($agent->user_group) && !empty($campaign) && $server_ip !== ''
+    && preg_match('/^[1-9][0-9]*$/D', (string) $lead_id)) {
+    $astDB->where('user', $goUser);
+    $astDB->where('server_ip', $server_ip);
+    $astDB->where('campaign_id', $campaign);
+    $astDB->where('lead_id', $lead_id);
+    $live = $astDB->getOne('vicidial_live_agents', 'user,server_ip,campaign_id,lead_id');
+    $astDB->where('campaign_id', $campaign);
+    $astDB->where('user_group', $agent->user_group);
+    $campaign_row = $astDB->getOne('vicidial_campaigns', 'campaign_id');
+    $astDB->where('lead_id', $lead_id);
+    $lead_row = $astDB->getOne('vicidial_list', 'lead_id,list_id');
+    if (is_array($live) && is_array($campaign_row) && is_array($lead_row) && isset($lead_row['list_id'])) {
+        $astDB->where('list_id', $lead_row['list_id']);
+        $astDB->where('user_group', $agent->user_group);
+        $list_row = $astDB->getOne('vicidial_lists', 'list_id');
+        $lead_authorized = is_array($list_row);
+    }
+}
+
 if ($is_logged_in) {
-	if ( (strlen((string) $phone_number) < 1) || (strlen((string) $lead_id) < 1) ) {
+	if (!$lead_authorized) {
+        $APIResult = [ "result" => "error", "message" => "Lead not authorized for this agent session" ];
+    } elseif ( (strlen((string) $phone_number) < 1) || (strlen((string) $lead_id) < 1) ) {
         $APIResult = [ "result" => "error", "message" => "Phone Number or Lead ID is NOT valid" ];
 	} else {
 		//$stmt = "SELECT disable_alter_custdata,disable_alter_custphone FROM vicidial_campaigns where campaign_id='$campaign'";
@@ -202,6 +227,7 @@ if ($is_logged_in) {
 
 			//$stmt="UPDATE vicidial_list set vendor_lead_code='" . mysqli_real_escape_string($vendor_lead_code) . "', title='" . mysqli_real_escape_string($title) . "', first_name='" . mysqli_real_escape_string($first_name) . "', middle_initial='" . mysqli_real_escape_string($middle_initial) . "', last_name='" . mysqli_real_escape_string($last_name) . "', address1='" . mysqli_real_escape_string($address1) . "', address2='" . mysqli_real_escape_string($address2) . "', address3='" . mysqli_real_escape_string($address3) . "', city='" . mysqli_real_escape_string($city) . "', state='" . mysqli_real_escape_string($state) . "', province='" . mysqli_real_escape_string($province) . "', postal_code='" . mysqli_real_escape_string($postal_code) . "', country_code='" . mysqli_real_escape_string($country_code) . "', gender='" . mysqli_real_escape_string($gender) . "', date_of_birth='" . mysqli_real_escape_string($date_of_birth) . "', alt_phone='" . mysqli_real_escape_string($alt_phone) . "', email='" . mysqli_real_escape_string($email) . "', security_phrase='" . mysqli_real_escape_string($security_phrase) . "', comments='" . mysqli_real_escape_string($comments) . "' $phoneSQL where lead_id='$lead_id';";
             $astDB->where('lead_id', $lead_id);
+            $astDB->where('list_id', $lead_row['list_id']);
             $rslt = $astDB->update('vicidial_list', $updateData);
 		}
 
@@ -212,9 +238,7 @@ if ($is_logged_in) {
 			}));
 			$fields = [];
 
-			$astDB->where('lead_id', $lead_id);
-			$rslt = $astDB->getOne('vicidial_list', 'list_id');
-			$list_id = is_array($rslt) ? preg_replace('/[^0-9]/', '', (string) ($rslt['list_id'] ?? '')) : '';
+			$list_id = preg_match('/^[0-9]+$/D', (string) $lead_row['list_id']) ? (string) $lead_row['list_id'] : '';
 			$custom_listid = "custom_{$list_id}";
 
 			if ($list_id !== '') {

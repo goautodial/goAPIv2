@@ -20,7 +20,11 @@
  *  along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */
 
-include_once (__DIR__ . "/goAPI.php");
+if (($agentDispatcherAuthorized ?? false) !== true || ($auth ?? 0) !== 1 || empty($allowedAPIAccess) || !isset($goUser) || !is_string($goUser) || $goUser === '' || (isset($_SERVER['SCRIPT_FILENAME']) && realpath($_SERVER['SCRIPT_FILENAME']) === __FILE__)) {
+    http_response_code(403);
+    exit('Direct access denied');
+}
+require_once __DIR__ . '/includes/customerAuthorization.php';
 
 /** @var MySQLiDB $astDB */
 /** @var MySQLiDB $goDB */
@@ -38,8 +42,13 @@ include_once (__DIR__ . "/goAPI.php");
 $lead_id = '';
 $custom_info = [];
 
-if (isset($_GET['goLeadID'])) { $lead_id = $astDB->escape((string) $_GET['goLeadID']); }
-    else if (isset($_POST['goLeadID'])) { $lead_id = $astDB->escape((string) $_POST['goLeadID']); }
+$lead_id = $_GET['goLeadID'] ?? $_POST['goLeadID'] ?? '';
+$scope = go_agent_customer_scope($astDB, $goUser, $lead_id);
+if (!$scope) {
+    $APIResult = ['result' => 'error', 'message' => 'Lead not found or access denied'];
+    return;
+}
+$lead_id = $scope['lead_id'];
 
 $system_settings = get_settings('system', $astDB);
 
@@ -64,15 +73,17 @@ $custom_info = [];
 
 if (isset($lead_id) && $lead_id !== '') {
     $astDB->where('lead_id', $lead_id);
+    $astDB->where('list_id', $scope['list_id']);
     $lead_info = $astDB->getOne('vicidial_list', 'lead_id,list_id,title,first_name,middle_initial,last_name,phone_number,alt_phone,email,address1,address2,address3,city,state,province,postal_code,country_code,gender,date_of_birth,status,user,comments');
     $leadIDExist = $astDB->getRowCount();
 
+    if (!$leadIDExist || !is_array($lead_info)) {
+        $APIResult = ['result' => 'error', 'message' => 'Lead not found or access denied'];
+        return;
+    }
     $custom_fields_enabled = is_object($system_settings) ? (int) ($system_settings->custom_fields_enabled ?? 0) : 0;
     if ($custom_fields_enabled > 0) {
-        $astDB->where('lead_id', $lead_id);
-        $rslt = $astDB->getOne('vicidial_list', 'list_id');
-        $list_id = is_array($rslt) ? ($rslt['list_id'] ?? '') : '';
-        $list_id = preg_replace('/[^0-9]/', '', (string) $list_id);
+        $list_id = $scope['list_id'];
         $custom_listid = "custom_{$list_id}";
 
         if ($list_id !== '') {

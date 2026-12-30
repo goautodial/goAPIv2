@@ -22,10 +22,10 @@
 
 $agent = get_settings('user', $astDB, $goUser);
 
-$user = $agent->user;
-$user_group = $agent->user_group;
-$phone_login ??= $agent->phone_login;
-$phone_pass ??= $agent->phone_pass;
+$user = is_object($agent) ? ($agent->user ?? '') : '';
+$user_group = is_object($agent) ? ($agent->user_group ?? '') : '';
+$phone_login = is_object($agent) ? ($agent->phone_login ?? '') : '';
+$phone_pass = is_object($agent) ? ($agent->phone_pass ?? '') : '';
 
 ### Check if the agent's phone_login is currently connected
 $sipIsLoggedIn = check_sip_login($kamDB, $phone_login, $SIPserver);
@@ -45,8 +45,35 @@ if ($sipIsLoggedIn) {
         else if (isset($_POST['goStage'])) { $stage = $astDB->escape($_POST['goStage']); }
 
 
+    $server_ip = $server_ip ?? '';
+    $lead_id = $lead_id ?? '';
+    $stage = $stage ?? '';
+    $called_count = $called_count ?? '';
+    // Muhammad: https://goautodial.org/issues/10028
+    $lead_authorized = false;
+    if (($agentDispatcherAuthorized ?? false) === true && $user !== '' && $user === $goUser
+        && $user_group !== '' && !empty($campaign) && $server_ip !== ''
+        && preg_match('/^[1-9][0-9]*$/D', (string) $lead_id)) {
+        $astDB->where('user', $goUser);
+        $astDB->where('server_ip', $server_ip);
+        $astDB->where('campaign_id', $campaign);
+        $astDB->where('lead_id', $lead_id);
+        $live = $astDB->getOne('vicidial_live_agents', 'user,server_ip,campaign_id,lead_id');
+        $astDB->where('campaign_id', $campaign);
+        $astDB->where('user_group', $user_group);
+        $campaign_row = $astDB->getOne('vicidial_campaigns', 'campaign_id');
+        $astDB->where('lead_id', $lead_id);
+        $lead_row = $astDB->getOne('vicidial_list', 'lead_id,list_id');
+        if (is_array($live) && is_array($campaign_row) && is_array($lead_row) && isset($lead_row['list_id'])) {
+            $astDB->where('list_id', $lead_row['list_id']);
+            $astDB->where('user_group', $user_group);
+            $list_row = $astDB->getOne('vicidial_lists', 'list_id');
+            $lead_authorized = is_array($list_row);
+        }
+    }
+
 	$channel_live = 1;
-	if ( (strlen((string) $stage) < 1) || (strlen((string) $called_count) < 1) || (strlen((string) $lead_id) < 1) ) {
+	if (!$lead_authorized || (strlen((string) $stage) < 1) || !preg_match('/^[1-9][0-9]*$/D', (string) $called_count)) {
 		$channel_live = 0;
 		$APIResult = [ "result" => "error", "message" => "LEAD NOT REVERTED" ];
 	} else {
@@ -59,6 +86,7 @@ if ($sipIsLoggedIn) {
 			'user' => $user
 		];
 		$astDB->where('lead_id', $lead_id);
+        $astDB->where('list_id', $lead_row['list_id']);
 		$rslt = $astDB->update('vicidial_list', $updateData);
 
 		### log the skip event

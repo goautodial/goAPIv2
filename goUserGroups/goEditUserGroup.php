@@ -116,6 +116,8 @@
 			$query 										= $astDB->getOne("vicidial_user_groups");
 
 			if ($astDB->count > 0) {
+				// Use the stored ID for reserved-group checks, including on case-insensitive databases.
+				$user_group = $query['user_group'];
 				//user_group, group_name, group_level, forced_timeclock_login, shift_enforcement
 				if (is_null($allowed_usergroups) || empty($allowed_usergroups)) {
 					$allowed_usergroups 				= $query["user_group"];
@@ -157,7 +159,37 @@
 						$group_level 					= $querygo["group_level"];
 					}
 
-					if (is_null($permissions) || $user_group == "ADMIN" || $user_group == "AGENTS") {
+					if (strtoupper((string) $user_group) === 'ADMIN') {
+						$submittedPermissions = json_decode((string) $permissions);
+						$existingPermissions = json_decode((string) $querygo['permissions']);
+						$bargeKeys = ['barge_listen', 'barge_barge', 'barge_whisper', 'barge_hijack'];
+						$barge = is_object($submittedPermissions) ? ($submittedPermissions->barging ?? null) : null;
+						$validBarge = is_object($barge) && count(get_object_vars($barge)) === count($bargeKeys);
+						foreach ($bargeKeys as $key) {
+							if (!is_object($barge) || !property_exists($barge, $key) || !in_array($barge->$key, ['Y', 'N'], true)) {
+								$validBarge = false;
+							}
+						}
+						$permissions = $querygo['permissions'];
+						if ($validBarge && is_object($existingPermissions) && (!property_exists($existingPermissions, 'barging') || is_object($existingPermissions->barging)) && ($check_result ?? 0) === 1) {
+							$actor = $astDB->where('user', $goUser)->getOne('vicidial_users', 'user,user_level,user_group,active');
+							if (is_array($actor) && ($actor['user'] ?? null) === $goUser && (string) ($actor['user_level'] ?? '') === '9' && ($actor['user_group'] ?? null) === 'ADMIN' && ($actor['active'] ?? null) === 'Y') {
+								$tenantRows = $goDB->where('tenant_id', 'ADMIN')->get('go_multi_tenant');
+								if (is_array($tenantRows) && count($tenantRows) === 0 && $goDB->getLastError() === '') {
+									if (!isset($existingPermissions->barging) || !is_object($existingPermissions->barging)) {
+										$existingPermissions->barging = new stdClass();
+									}
+									foreach ($bargeKeys as $key) {
+										$existingPermissions->barging->$key = $barge->$key;
+									}
+									$encodedPermissions = json_encode($existingPermissions);
+									if ($encodedPermissions !== false) {
+										$permissions = $encodedPermissions;
+									}
+								}
+							}
+						}
+					} elseif (is_null($permissions) || strtoupper((string) $user_group) === 'AGENTS') {
 						$permissions 					= $querygo["permissions"];
 					} elseif (($_REQUEST['preserve_unsubmitted_permissions'] ?? '') === 'Y') {
 						$existingPermissions = json_decode((string) $querygo['permissions'], true);

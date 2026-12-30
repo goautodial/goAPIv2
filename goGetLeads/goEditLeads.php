@@ -244,9 +244,19 @@
 
                 if (!empty($custom_fields)) {
                     $cf_data = [];
+                    $astDB->where('list_id', $list_id);
+                    $astDB->where('field_type', ['SCRIPT', 'DISPLAY'], 'not in');
+                    $field_rows = $astDB->get('vicidial_lists_fields', null, 'field_label');
+                    $allowed_fields = [];
+                    foreach (is_array($field_rows) ? $field_rows : [] as $row) {
+                        $label = (string) ($row['field_label'] ?? '');
+                        if ($label !== '' && preg_match('/^[A-Za-z0-9_]+$/', $label) && strcasecmp($label, 'lead_id') !== 0) {
+                            $allowed_fields[$label] = true;
+                        }
+                    }
                     foreach ($custom_fields as $field => $value) {
                         $field = (string) $field;
-                        if ($field !== '' && preg_match('/^[A-Za-z0-9_]+$/', $field)) {
+                        if (isset($allowed_fields[$field]) && is_scalar($value)) {
                             $cf_data[$field] = $astDB->escape((string) $value);
                         }
                     }
